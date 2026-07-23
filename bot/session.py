@@ -219,6 +219,19 @@ async def fetch_store(ssid: str) -> StoreResult:
     return await asyncio.to_thread(_fetch_store_sync, ssid)
 
 
+def _fetch_maps_sync() -> list:
+    s = new_session()
+    try:
+        return valapi.standard_maps(s)
+    finally:
+        s.close()
+
+
+async def fetch_maps() -> list:
+    """스탠다드 맵 목록 (맵 추첨용). 인증 불필요한 공개 메타데이터."""
+    return await asyncio.to_thread(_fetch_maps_sync)
+
+
 def _start_login_sync():
     s = new_session()
     info = riot_auth.create_qr_login(s)

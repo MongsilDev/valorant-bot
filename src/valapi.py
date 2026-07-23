@@ -51,6 +51,26 @@ def client_version(session) -> str:
     return v
 
 
+_MAPS_CACHE = {"v": None, "t": 0.0}  # 맵 목록도 패치 때만 바뀜 → 버전과 같은 TTL
+
+
+def standard_maps(session, lang: str = DEFAULT_LANG) -> list:
+    """스탠다드(폭탄 설치) 맵 목록 [{name, icon}]. 난투/사격장 등은 tacticalDescription 부재로 제외."""
+    now = time.time()
+    if _MAPS_CACHE["v"] and now - _MAPS_CACHE["t"] < _VERSION_TTL:
+        return _MAPS_CACHE["v"]
+    r = session.get("https://valorant-api.com/v1/maps", params={"language": lang})
+    if r.status_code != 200:
+        return _MAPS_CACHE["v"] or []
+    maps = [{"name": m["displayName"],
+             "icon": m.get("listViewIcon") or m.get("splash") or ""}
+            for m in r.json().get("data") or [] if m.get("tacticalDescription")]
+    if maps:
+        _MAPS_CACHE["v"] = maps
+        _MAPS_CACHE["t"] = now
+    return maps
+
+
 def _cache_path(uuid: str, lang: str) -> str:
     return os.path.join(_CACHE_DIR, f"skin_{lang}_{uuid}.json")
 

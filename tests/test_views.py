@@ -88,6 +88,30 @@ def test_store_view_only_daily_when_others_absent():
     assert v.embeds()[0].title == "몽실"                    # display_name 폴백
 
 
+def test_map_roulette_spin(monkeypatch):
+    import asyncio
+    maps = [{"name": "어센트", "icon": "http://i/a"}, {"name": "서밋", "icon": "http://i/s"}]
+    v = views.MapRouletteView(maps)
+    edits = []
+
+    class _Msg:
+        async def edit(self, **kw):
+            edits.append(kw)
+
+    async def _nosleep(_):
+        pass
+
+    monkeypatch.setattr(views.asyncio, "sleep", _nosleep)
+    asyncio.run(v.spin(_Msg()))
+    assert len(edits) == 3                       # 룰렛 프레임 2(맵 2개) + 결과 1
+    assert all(e["view"] is None for e in edits[:-1])  # 연출 중 버튼 숨김
+    final = edits[-1]
+    assert final["view"] is v                    # 결과에 다시 뽑기 버튼 복원
+    assert final["embed"].title.startswith("🎲 ")
+    assert final["embed"].image.url in ("http://i/a", "http://i/s")  # 와이드 배너
+    assert [c.label for c in v.children] == ["다시 뽑기"]
+
+
 def test_text_view_is_layoutview():
     v = views.build_text_view("## 안내\n먼저 /계정")
     assert isinstance(v, discord.ui.LayoutView)

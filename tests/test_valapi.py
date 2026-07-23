@@ -117,6 +117,26 @@ def test_resolve_item_falls_back_when_no_display_name(tmp_path, monkeypatch):
     assert name == "ABCDEFGH" and icon == ""
 
 
+def test_standard_maps_filters_and_caches():
+    # tacticalDescription 없는 맵(난투/사격장)은 제외, 목록은 TTL 캐시.
+    valapi._MAPS_CACHE["v"] = None
+    valapi._MAPS_CACHE["t"] = 0.0
+    calls = {"n": 0}
+
+    class _S:
+        def get(self, url, params=None):
+            calls["n"] += 1
+            return _FakeResp({"data": [
+                {"displayName": "어센트", "tacticalDescription": "A/B", "listViewIcon": "http://i/a"},
+                {"displayName": "사격장", "tacticalDescription": None, "listViewIcon": "http://i/r"},
+            ]})
+
+    s = _S()
+    maps = valapi.standard_maps(s)
+    assert maps == [{"name": "어센트", "icon": "http://i/a"}]
+    assert valapi.standard_maps(s) == maps and calls["n"] == 1  # 두 번째는 캐시
+
+
 def test_client_version_is_cached():
     valapi._VERSION_CACHE["v"] = None
     valapi._VERSION_CACHE["t"] = 0.0

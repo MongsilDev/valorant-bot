@@ -39,6 +39,19 @@ def setup_commands(tree: app_commands.CommandTree, db):
         view = views.StoreView(interaction.user.display_name, result, interaction.user.id)
         view.message = await interaction.followup.send(embeds=view.embeds(), view=view)
 
+    @tree.command(name="맵추첨", description="발로란트 맵 랜덤 추첨")
+    async def map_roulette(interaction: discord.Interaction):
+        await interaction.response.defer()  # 맵 목록 조회(캐시 미스 시 API 1회) 시간 확보
+        maps = await session.fetch_maps()
+        if not maps:
+            await interaction.followup.send(
+                view=views.build_text_view("맵 목록을 불러오지 못했어요. 잠시 후 다시 시도하세요."))
+            return
+        view = views.MapRouletteView(maps)
+        msg = await interaction.followup.send(embed=views.map_spin_embed("…"), wait=True)
+        view.message = msg
+        await view.spin(msg)
+
 
 async def _send_account(interaction: discord.Interaction, db):
     uid = interaction.user.id

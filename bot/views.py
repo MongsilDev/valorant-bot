@@ -1,3 +1,6 @@
+import asyncio
+import random
+
 import discord
 from discord import ui
 
@@ -173,6 +176,50 @@ class StoreView(discord.ui.View):
                 item.style = self._style(item.custom_id)
             await interaction.response.edit_message(embeds=self.embeds(), view=self)
         return cb
+
+
+def map_spin_embed(name: str) -> discord.Embed:
+    # 룰렛 프레임: 무채색으로 돌아가는 느낌, 결과 공개 때 브랜드색 전환.
+    return discord.Embed(title=f"🎰 {name}", description="추첨 중", colour=0x2F3136)
+
+
+def map_result_embed(m: dict) -> discord.Embed:
+    e = discord.Embed(title=f"🎲 {m['name']}", colour=VALORANT_RED)
+    if m.get("icon"):
+        e.set_image(url=m["icon"])
+    return e
+
+
+class MapRouletteView(discord.ui.View):
+    """맵 랜덤 추첨 — 룰렛 연출 후 결과 공개, 다시 뽑기는 누구나 가능."""
+
+    def __init__(self, maps: list):
+        super().__init__(timeout=600)
+        self.maps = maps
+        self.message = None  # commands가 전송 후 채움
+
+    async def spin(self, message):
+        # 룰렛: 이름을 몇 번 돌리다 결과 공개. 편집 간격은 rate limit 안전선(5회/5초) 내.
+        names = [m["name"] for m in self.maps]
+        for name in random.sample(names, k=min(4, len(names))):
+            await message.edit(embed=map_spin_embed(name), view=None)  # 연출 중 버튼 숨김(연타 방지)
+            await asyncio.sleep(0.8)
+        pick = random.choice(self.maps)
+        await message.edit(embed=map_result_embed(pick), view=self)
+
+    async def on_timeout(self):
+        for item in self.children:
+            item.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
+
+    @discord.ui.button(label="다시 뽑기", emoji="🎲", style=discord.ButtonStyle.secondary)
+    async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        await self.spin(interaction.message)
 
 
 def build_login_view(deadline_unix: int) -> ui.LayoutView:
