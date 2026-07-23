@@ -44,35 +44,50 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
     return parse_skinlevel(data)
 
 
-# ---- 컨텐츠 티어 색상 (스킨 레벨 UUID → 대표색 RGB int) ----
+# ---- 컨텐츠 티어 (스킨 레벨 UUID → 대표색/이름/아이콘) ----
 # skinlevels 단건엔 티어가 없어, skins의 levels[]+contentTierUuid로 매핑을 만든다.
 
 def build_tier_index(session) -> dict:
-    tiers = session.get("https://valorant-api.com/v1/contenttiers").json()["data"]
-    color_by_tier = {t["uuid"]: int(t["highlightColor"][:6], 16) for t in tiers}
+    # 레벨 UUID → {"c": 대표색 int, "n": 티어명(ko), "i": 티어 아이콘 URL}
+    tiers = session.get("https://valorant-api.com/v1/contenttiers",
+                        params={"language": "ko-KR"}).json()["data"]
+    meta = {}
+    for t in tiers:
+        name = (t.get("displayName") or t["devName"]).replace(" 에디션", "")
+        meta[t["uuid"]] = {"c": int(t["highlightColor"][:6], 16), "n": name,
+                           "i": t.get("displayIcon") or ""}
     skins = session.get("https://valorant-api.com/v1/weapons/skins").json()["data"]
     index = {}
     for s in skins:
         ct = s.get("contentTierUuid")
-        if ct not in color_by_tier:
+        if ct not in meta:
             continue
         for lv in s.get("levels", []):
-            index[lv["uuid"]] = color_by_tier[ct]
+            index[lv["uuid"]] = meta[ct]
     return index
 
 
 _TIER_MEMO = None
 
 
-def tier_color(session, level_uuid: str):
-    """스킨 레벨 UUID → 티어 대표색(RGB int) 또는 None. 인덱스는 파일+메모리 캐시."""
+def _tier_index(session) -> dict:
     global _TIER_MEMO
     if _TIER_MEMO is None:
         os.makedirs(_CACHE_DIR, exist_ok=True)
-        p = os.path.join(_CACHE_DIR, "tier_index.json")
+        p = os.path.join(_CACHE_DIR, "tier_index_v2.json")
         if os.path.exists(p):
             _TIER_MEMO = json.load(open(p))
         else:
             _TIER_MEMO = build_tier_index(session)
             json.dump(_TIER_MEMO, open(p, "w"))
-    return _TIER_MEMO.get(level_uuid)
+    return _TIER_MEMO
+
+
+def tier_info(session, level_uuid: str):
+    """스킨 레벨 UUID → {"c","n","i"} 또는 None."""
+    return _tier_index(session).get(level_uuid)
+
+
+def tier_color(session, level_uuid: str):  # 하위호환
+    info = tier_info(session, level_uuid)
+    return info["c"] if info else None

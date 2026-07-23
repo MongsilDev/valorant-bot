@@ -51,17 +51,19 @@ def test_resolve_passes_language_and_caches(tmp_path, monkeypatch):
 class _TierSession:
     def get(self, url, params=None):
         if "contenttiers" in url:
-            data = [{"uuid": "T1", "highlightColor": "5a9fe233"}]
+            data = [{"uuid": "T1", "highlightColor": "5a9fe233",
+                     "devName": "Deluxe", "displayName": "디럭스 에디션", "displayIcon": "http://ic"}]
         else:  # weapons/skins
             data = [{"contentTierUuid": "T1", "levels": [{"uuid": "L1"}, {"uuid": "L2"}]},
                     {"contentTierUuid": "UNKNOWN", "levels": [{"uuid": "L3"}]}]
         return _FakeResp({"data": data})
 
 
-def test_build_tier_index_maps_level_to_color():
+def test_build_tier_index_maps_level_to_tier():
     idx = valapi.build_tier_index(_TierSession())
-    assert idx["L1"] == 0x5a9fe2
-    assert idx["L2"] == 0x5a9fe2
+    assert idx["L1"]["c"] == 0x5a9fe2
+    assert idx["L1"]["n"] == "디럭스"       # " 에디션" 접미사 제거
+    assert idx["L2"]["i"] == "http://ic"
     assert "L3" not in idx  # 알 수 없는 티어는 제외
 
 
