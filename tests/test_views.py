@@ -12,11 +12,13 @@ def test_store_embeds_have_riot_id_tier_and_thumbnail():
     embeds = views.build_store_embeds("몽실", res)
     assert all(isinstance(e, discord.Embed) for e in embeds)
     assert len(embeds) == 3  # 헤더 + 스킨 2
-    assert "몽실#KR1" in embeds[0].title          # Riot ID 우선
+    assert embeds[0].title == "몽실#KR1"           # 닉네임을 제목으로(강조)
+    assert "🛒" not in embeds[0].title             # 카트 이모지 제거
+    assert "오늘의 상점" in embeds[0].description
     assert "<t:1000:R>" in embeds[0].description
-    assert "3,550" in embeds[0].description        # 합계 VP
+    assert "합계" not in embeds[0].description       # 합계 제거
     assert embeds[1].title == "리버 밴달"
-    assert embeds[1].description == "1,775 VP"
+    assert embeds[1].description == "1,775 VP"      # VP 이모지 없으면 텍스트 폴백
     assert embeds[1].colour.value == 0x5A9FE2      # 티어는 색 바로만
     assert embeds[1].thumbnail.url == "http://x/gun.png"  # 가로 비율 유지 썸네일
     assert embeds[2].thumbnail.url is None          # 아이콘 없으면 썸네일 없음

@@ -2,6 +2,8 @@ import discord
 from discord import ui
 
 VALORANT_RED = 0xFF4655
+# 시작 시 client가 VP 애플리케이션 이모지 마크업(`<:vp:id>`)을 채운다. 없으면 "VP" 텍스트 폴백.
+VP_EMOJI = ""
 
 
 def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
@@ -14,15 +16,16 @@ def build_store_embeds(display_name: str, result) -> list:
     # 상점 카드는 embed로 렌더한다. embed 썸네일은 Components V2 Section Thumbnail(정사각 크롭)과
     # 달리 이미지 가로 비율을 유지해 컴팩트한 가로 스트립으로 보인다(JETTBOT과 동일 방식).
     who = result.riot_id or display_name
-    total = sum(sk.cost_vp for sk in result.skins)
+    vp = VP_EMOJI or "VP"  # 공식 VP 아이콘(이모지) 있으면 대체, 없으면 텍스트
     header = discord.Embed(
-        title=f"🛒 {who}님의 오늘 상점",
-        description=f"갱신 <t:{result.reset_unix}:R> · 합계 **{total:,}** VP",
+        title=who,                                   # 닉네임을 제목으로(강조)
+        description=f"오늘의 상점 · 갱신 <t:{result.reset_unix}:R>",
         colour=VALORANT_RED,
     )
     embeds = [header]
     for sk in result.skins:
-        e = discord.Embed(title=sk.name, description=f"{sk.cost_vp:,} VP")
+        price = f"{vp} {sk.cost_vp:,}" if VP_EMOJI else f"{sk.cost_vp:,} VP"
+        e = discord.Embed(title=sk.name, description=price)
         if sk.tier_color is not None:
             e.colour = sk.tier_color  # 등급은 좌측 색 바로만 표기
         if sk.icon:
