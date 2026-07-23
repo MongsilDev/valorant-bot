@@ -2,7 +2,7 @@ import asyncio
 import concurrent.futures as cf
 import io
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from src.http import new_session
 from src import riot_auth, store, valapi
@@ -26,10 +26,38 @@ class StoreSkin:
 
 
 @dataclass
+class NightSkin:
+    name: str
+    disc: int
+    base: int
+    pct: int
+
+
+@dataclass
+class BundleInfo:
+    name: str
+    disc: int
+    base: int
+    pct: int
+    count: int
+
+
+@dataclass
+class Accessory:
+    name: str
+    kc: int
+
+
+@dataclass
 class StoreResult:
     skins: list
     reset_unix: int  # 초기화 시각(unix) = 조회시각 + API remaining (원시값 그대로)
     riot_id: str = ""
+    night_market: list = field(default_factory=list)  # NightSkin (야시장, 비활성 시 빈 리스트)
+    bundle: object = None                              # BundleInfo (번들)
+    accessory: list = field(default_factory=list)      # Accessory (장식)
+    vp: int = 0                                        # 지갑 VP
+    kc: int = 0                                        # 지갑 KC
 
 
 def render_qr_png(url: str) -> bytes:
@@ -80,11 +108,29 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
             color = valapi.tier_color(s, o.skin_uuid)
             skins.append(StoreSkin(name=meta.name, cost_vp=o.cost_vp, icon=meta.icon,
                                    tier_color=color))
+        # 야시장(BonusStore) — 활성 시에만
+        night = []
+        for x in (store.parse_night_market(raw) or []):
+            nm = valapi.resolve(s, x["skin_uuid"], lang="ko-KR")
+            night.append(NightSkin(name=nm.name, disc=x["disc"], base=x["base"], pct=x["pct"]))
+        # 번들(FeaturedBundle)
+        bundle = None
+        b = store.parse_bundle(raw)
+        if b:
+            bundle = BundleInfo(name=valapi.resolve_bundle(s, b["data_asset_id"]),
+                                disc=b["disc"], base=b["base"], pct=b["pct"], count=b["count"])
+        # 장식(AccessoryStore) — 킹덤크레딧
+        accessory = [Accessory(name=valapi.resolve_item(s, x["type_id"], x["item_id"]), kc=x["kc"])
+                     for x in store.parse_accessory(raw)]
+        # 지갑 잔액
+        wallet = store.fetch_wallet(s, t, puuid, shard, ver)
     except Exception as e:
         raise StoreError(str(e))
     # API가 23:59:59 UTC(=08:59:59 KST)로 remaining을 줌 → 분 올림해 09:00:00 정각에 맞춤.
     reset_unix = ((int(time.time()) + remaining + 59) // 60) * 60
-    return StoreResult(skins=skins, reset_unix=reset_unix, riot_id=riot_id)
+    return StoreResult(skins=skins, reset_unix=reset_unix, riot_id=riot_id,
+                       night_market=night, bundle=bundle, accessory=accessory,
+                       vp=wallet["vp"], kc=wallet["kc"])
 
 
 async def fetch_store(ssid: str) -> StoreResult:

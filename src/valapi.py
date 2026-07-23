@@ -44,6 +44,56 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
     return parse_skinlevel(data)
 
 
+# ItemTypeID → valorant-api 엔드포인트 (장식/번들 아이템 이름 해석용)
+_ITEM_ENDPOINTS = {
+    "e7c63390-eda7-46e0-bb7a-a6abdacd2433": "weapons/skinlevels",  # 스킨
+    "d5f120f8-ff8c-4aac-92ea-f2b5acbe9475": "sprays",              # 스프레이
+    "dd3bf334-87f3-40bd-b043-682a57a8dc3a": "buddies",             # 총기 부적
+    "3f296c07-64c3-494c-923b-fe692a4fa1bd": "playercards",         # 플레이어 카드
+    "de7caa6b-adf7-4588-bbd1-143831e786c6": "playertitles",        # 타이틀
+    "01bb38e1-da47-4e6a-9b3d-945fe4655707": "agents",              # 요원
+}
+
+
+def _va_name(session, path: str, uuid: str, lang: str) -> str | None:
+    r = session.get(f"https://valorant-api.com/v1/{path}/{uuid}", params={"language": lang})
+    if r.status_code == 200:
+        return r.json()["data"].get("displayName")
+    return None
+
+
+def _cached_name(session, uuid: str, lang: str, resolver) -> str:
+    # 이름은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지)
+    os.makedirs(_CACHE_DIR, exist_ok=True)
+    cp = os.path.join(_CACHE_DIR, f"name_{lang}_{uuid}.json")
+    if os.path.exists(cp):
+        return json.load(open(cp))["name"]
+    name = resolver()
+    json.dump({"name": name}, open(cp, "w"))
+    return name
+
+
+def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG) -> str:
+    """장식/번들 아이템 이름 해석. 실패 시 UUID 앞 8자리."""
+    def _resolve():
+        ep = _ITEM_ENDPOINTS.get(type_id)
+        if not ep:
+            return item_id[:8]
+        paths = [ep, ep + "/levels"] if ep == "buddies" else [ep]  # 부적은 level 엔드포인트일 수 있음
+        for path in paths:
+            name = _va_name(session, path, item_id, lang)
+            if name:
+                return name
+        return item_id[:8]
+    return _cached_name(session, item_id, lang, _resolve)
+
+
+def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG) -> str:
+    """번들 이름 해석."""
+    return _cached_name(session, data_asset_id, lang,
+                        lambda: _va_name(session, "bundles", data_asset_id, lang) or "번들")
+
+
 # ---- 컨텐츠 티어 (스킨 레벨 UUID → 대표색/이름/아이콘) ----
 # skinlevels 단건엔 티어가 없어, skins의 levels[]+contentTierUuid로 매핑을 만든다.
 

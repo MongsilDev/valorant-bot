@@ -3,7 +3,8 @@ import json
 
 from src.models import Offer, TokenSet
 
-VP_UUID = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"
+VP_UUID = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"  # 발로란트 포인트
+KC_UUID = "85ca954a-41f2-ce94-9b45-8ca3dd39a00d"  # 킹덤 크레딧
 _PLATFORM = base64.b64encode(json.dumps({
     "platformType": "PC", "platformOS": "Windows",
     "platformOSVersion": "10.0.19042.1.256.64bit", "platformChipset": "Unknown",
@@ -19,6 +20,69 @@ def parse_storefront(data: dict) -> tuple[list[Offer], int]:
     offers = [Offer(skin_uuid=i, cost_vp=cost_by_id.get(i, 0)) for i in ids]
     remaining = layout["SingleItemOffersRemainingDurationInSeconds"]
     return offers, remaining
+
+
+def parse_night_market(data: dict) -> list[dict] | None:
+    """야시장(BonusStore). 활성 시 스킨별 할인 정보, 비활성 시 None."""
+    bs = data.get("BonusStore")
+    if not bs or not bs.get("BonusStoreOffers"):
+        return None
+    out = []
+    for o in bs["BonusStoreOffers"]:
+        out.append({
+            "skin_uuid": o["Offer"]["Rewards"][0]["ItemID"],
+            "base": o["Offer"]["Cost"].get(VP_UUID, 0),
+            "disc": o["DiscountCosts"].get(VP_UUID, 0),
+            "pct": o.get("DiscountPercent", 0),
+        })
+    return out
+
+
+def parse_bundle(data: dict) -> dict | None:
+    """번들(FeaturedBundle). 데이터에셋ID + 총 원가/할인가/할인율/구성수."""
+    fb = data.get("FeaturedBundle")
+    if not fb or not fb.get("Bundle"):
+        return None
+    b = fb["Bundle"]
+    return {
+        "data_asset_id": b["DataAssetID"],
+        "base": int(b.get("TotalBaseCost", {}).get(VP_UUID, 0)),
+        "disc": int(b.get("TotalDiscountedCost", {}).get(VP_UUID, 0)),
+        "pct": int(b.get("TotalDiscountPercent", 0) * 100),
+        "count": len(b.get("Items", [])),
+        "remaining": b.get("DurationRemainingInSeconds", 0),
+    }
+
+
+def parse_accessory(data: dict) -> list[dict]:
+    """장식(AccessoryStore). 아이템 타입/ID + 킹덤크레딧 가격."""
+    ac = data.get("AccessoryStore")
+    if not ac:
+        return []
+    out = []
+    for o in ac.get("AccessoryStoreOffers", []):
+        rw = o["Offer"]["Rewards"][0]
+        cost = list(o["Offer"].get("Cost", {}).values())
+        out.append({
+            "type_id": rw["ItemTypeID"],
+            "item_id": rw["ItemID"],
+            "kc": cost[0] if cost else 0,
+        })
+    return out
+
+
+def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:
+    """지갑 잔액: VP / KC."""
+    headers = {
+        "Authorization": f"Bearer {tokens.access_token}",
+        "X-Riot-Entitlements-JWT": tokens.entitlements_token,
+        "X-Riot-ClientPlatform": _PLATFORM,
+        "X-Riot-ClientVersion": client_version,
+    }
+    r = session.get(f"https://pd.{shard}.a.pvp.net/store/v1/wallet/{puuid}", headers=headers)
+    r.raise_for_status()
+    bal = r.json().get("Balances", {})
+    return {"vp": bal.get(VP_UUID, 0), "kc": bal.get(KC_UUID, 0)}
 
 
 def fetch_storefront(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:

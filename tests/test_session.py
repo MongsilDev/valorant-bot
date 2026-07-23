@@ -30,6 +30,10 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         fetch_storefront = staticmethod(lambda s, t, p, sh, v: {"raw": 1})
         parse_storefront = staticmethod(
             lambda raw: ([_Offer("U1", 1775), _Offer("U2", 875)], 3600))
+        parse_night_market = staticmethod(lambda raw: None)
+        parse_bundle = staticmethod(lambda raw: None)
+        parse_accessory = staticmethod(lambda raw: [])
+        fetch_wallet = staticmethod(lambda s, t, p, sh, v: {"vp": 100, "kc": 200})
 
     monkeypatch.setattr(session, "store", _ST())
 
@@ -55,6 +59,8 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert res.riot_id == "몽실#KR1"
     assert res.reset_unix == 4620  # (1000+3600)=4600 → 분 올림 → 4620
     assert res.reset_unix % 60 == 0
+    assert res.vp == 100 and res.kc == 200  # 지갑 잔액
+    assert res.night_market == [] and res.bundle is None and res.accessory == []
 
 
 def test_fetch_store_reauth_fail_raises(monkeypatch):
