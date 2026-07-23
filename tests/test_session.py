@@ -19,8 +19,9 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
             from src.models import TokenSet
             return TokenSet(access_token="AT")
 
+        fetch_userinfo = staticmethod(
+            lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
-        fetch_puuid = staticmethod(lambda s, a: "PU")
         fetch_shard = staticmethod(lambda s, a: "kr")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
@@ -40,6 +41,8 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
             from src.models import SkinMeta
             return SkinMeta(uuid=uuid, name=f"스킨-{uuid}", icon=f"ic-{uuid}")
 
+        tier_color = staticmethod(lambda s, uuid: 0x112233 if uuid == "U1" else None)
+
     monkeypatch.setattr(session, "valapi", _VA())
     monkeypatch.setattr(session.time, "time", lambda: 1000.0)
 
@@ -47,6 +50,9 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert [sk.name for sk in res.skins] == ["스킨-U1", "스킨-U2"]
     assert res.skins[0].cost_vp == 1775
     assert res.skins[1].icon == "ic-U2"
+    assert res.skins[0].tier_color == 0x112233
+    assert res.skins[1].tier_color is None
+    assert res.riot_id == "몽실#KR1"
     assert res.reset_unix == 1000 + 3600
 
 

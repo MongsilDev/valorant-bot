@@ -21,12 +21,14 @@ class StoreSkin:
     name: str
     cost_vp: int
     icon: str
+    tier_color: int | None = None
 
 
 @dataclass
 class StoreResult:
     skins: list
     reset_unix: int
+    riot_id: str = ""
 
 
 def render_qr_png(url: str) -> bytes:
@@ -43,9 +45,13 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
     except Exception as e:
         raise SessionExpired(str(e))
     try:
+        info = riot_auth.fetch_userinfo(s, access)
+        puuid = info["sub"]
+        acct = info.get("acct") or {}
+        gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
+        riot_id = f"{gn}#{tl}" if gn and tl else ""
         t = TokenSet(access_token=access)
         t.entitlements_token = riot_auth.fetch_entitlements(s, access)
-        puuid = riot_auth.fetch_puuid(s, access)
         shard = riot_auth.fetch_shard(s, access)
         ver = valapi.client_version(s)
         raw = store.fetch_storefront(s, t, puuid, shard, ver)
@@ -53,10 +59,12 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         skins = []
         for o in offers:
             meta = valapi.resolve(s, o.skin_uuid, lang="ko-KR")
-            skins.append(StoreSkin(name=meta.name, cost_vp=o.cost_vp, icon=meta.icon))
+            color = valapi.tier_color(s, o.skin_uuid)
+            skins.append(StoreSkin(name=meta.name, cost_vp=o.cost_vp, icon=meta.icon,
+                                   tier_color=color))
     except Exception as e:
         raise StoreError(str(e))
-    return StoreResult(skins=skins, reset_unix=int(time.time()) + remaining)
+    return StoreResult(skins=skins, reset_unix=int(time.time()) + remaining, riot_id=riot_id)
 
 
 async def fetch_store(ssid: str) -> StoreResult:

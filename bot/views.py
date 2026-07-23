@@ -11,18 +11,21 @@ def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
 
 
 def build_store_view(display_name: str, result) -> ui.LayoutView:
-    children = [
-        ui.TextDisplay(f"## 🛒 {display_name}님의 오늘 상점\n갱신 <t:{result.reset_unix}:R>"),
-        ui.Separator(),
-    ]
-    for sk in result.skins:
-        label = f"**{sk.name}** · {sk.cost_vp:,} VP"
-        if sk.icon:
-            children.append(ui.Section(ui.TextDisplay(label), accessory=ui.Thumbnail(sk.icon)))
-        else:
-            children.append(ui.TextDisplay(label))
     view = ui.LayoutView(timeout=None)
-    view.add_item(ui.Container(*children, accent_colour=VALORANT_RED))
+    who = result.riot_id or display_name
+    # 헤더: 누구의 상점 + 갱신 시각(상대 타임스탬프)
+    view.add_item(ui.Container(
+        ui.TextDisplay(f"## 🛒 {who}님의 오늘 상점\n갱신 <t:{result.reset_unix}:R>"),
+        accent_colour=VALORANT_RED,
+    ))
+    # 스킨마다 자체 컨테이너 — 티어 대표색 accent + 작은 아이콘(Section Thumbnail)
+    for sk in result.skins:
+        label = f"### {sk.name}\n**{sk.cost_vp:,}** VP"
+        if sk.icon:
+            body = ui.Section(ui.TextDisplay(label), accessory=ui.Thumbnail(sk.icon))
+        else:
+            body = ui.TextDisplay(label)
+        view.add_item(ui.Container(body, accent_colour=sk.tier_color))
     return view
 
 
