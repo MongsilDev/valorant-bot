@@ -26,16 +26,18 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
+    from src.models import NightOffer, BundleData, AccessoryItem
+
     class _ST:
         fetch_storefront = staticmethod(lambda s, t, p, sh, v: {"raw": 1})
         parse_storefront = staticmethod(
             lambda raw: ([_Offer("U1", 1775), _Offer("U2", 875)], 3600))
         parse_night_market = staticmethod(
-            lambda raw: ([{"skin_uuid": "N1", "base": 875, "disc": 517, "pct": 41}], 7200))
+            lambda raw: ([NightOffer(skin_uuid="N1", base=875, disc=517, pct=41)], 7200))
         parse_bundle = staticmethod(
-            lambda raw: {"data_asset_id": "B1", "base": 2375, "disc": 1425, "pct": 40, "count": 3, "remaining": 10800})
+            lambda raw: BundleData(data_asset_id="B1", base=2375, disc=1425, pct=40, count=3, remaining=10800))
         parse_accessory = staticmethod(
-            lambda raw: ([{"type_id": "T1", "item_id": "A1", "kc": 4000}], 14400))
+            lambda raw: ([AccessoryItem(type_id="T1", item_id="A1", kc=4000)], 14400))
         fetch_wallet = staticmethod(lambda s, t, p, sh, v: {"vp": 100, "kc": 200})
 
     monkeypatch.setattr(session, "store", _ST())
@@ -83,6 +85,97 @@ def test_fetch_store_reauth_fail_raises(monkeypatch):
     class _RA:
         def reauth(self, s, ssid):
             raise ValueError("expired")
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+    with pytest.raises(session.SessionExpired):
+        asyncio.run(session.fetch_store("SSID"))
+
+
+def _core_stubs(monkeypatch):
+    """오늘의 상점(핵심)만 성공하는 최소 스텁 — 선택 상점 격리 테스트용."""
+    monkeypatch.setattr(session, "new_session", lambda: object())
+
+    class _RA:
+        def reauth(self, s, ssid):
+            from src.models import TokenSet
+            return TokenSet(access_token="AT")
+        fetch_userinfo = staticmethod(lambda s, a: {"sub": "PU", "acct": {}})
+        fetch_entitlements = staticmethod(lambda s, a: "ENT")
+        fetch_shard = staticmethod(lambda s, a: "kr")
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+
+    class _VA:
+        client_version = staticmethod(lambda s: "1.0")
+
+        @staticmethod
+        def resolve(s, uuid, lang="ko-KR"):
+            from src.models import SkinMeta
+            return SkinMeta(uuid=uuid, name=f"스킨-{uuid}", icon="")
+        tier_color = staticmethod(lambda s, uuid: None)
+
+    monkeypatch.setattr(session, "valapi", _VA())
+    monkeypatch.setattr(session.time, "time", lambda: 1000.0)
+
+
+def test_optional_store_failure_keeps_daily(monkeypatch):
+    # 지갑/야시장 등 선택 상점이 터져도 핵심 daily는 그대로 반환되어야 한다(부분 성공).
+    _core_stubs(monkeypatch)
+
+    def _boom(*a, **k):
+        raise RuntimeError("500")
+
+    class _ST:
+        fetch_storefront = staticmethod(lambda s, t, p, sh, v: {"raw": 1})
+        parse_storefront = staticmethod(lambda raw: ([_Offer("U1", 1775)], 3600))
+        parse_night_market = staticmethod(_boom)   # 야시장 파싱 실패
+        parse_bundle = staticmethod(lambda raw: None)
+        parse_accessory = staticmethod(lambda raw: ([], 0))
+        fetch_wallet = staticmethod(_boom)         # 지갑 조회 실패
+
+    monkeypatch.setattr(session, "store", _ST())
+    res = asyncio.run(session.fetch_store("SSID"))
+    assert [sk.name for sk in res.skins] == ["스킨-U1"]  # 핵심 유지
+    assert res.night_market == [] and res.vp == 0 and res.kc == 0  # 선택 실패는 생략
+
+
+def test_client_version_failure_is_store_error_not_expired(monkeypatch):
+    # client_version(서드파티 valorant-api) 스키마 이상은 ssid 만료가 아니므로 StoreError(재로그인 유도 금지).
+    monkeypatch.setattr(session, "new_session", lambda: object())
+
+    class _RA:
+        def reauth(self, s, ssid):
+            from src.models import TokenSet
+            return TokenSet(access_token="AT")
+        fetch_userinfo = staticmethod(lambda s, a: {"sub": "PU", "acct": {}})
+        fetch_entitlements = staticmethod(lambda s, a: "ENT")
+        fetch_shard = staticmethod(lambda s, a: "kr")
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+
+    def _boom(*a, **k):
+        raise KeyError("riotClientVersion")
+
+    class _VA:
+        client_version = staticmethod(_boom)
+
+    monkeypatch.setattr(session, "valapi", _VA())
+    monkeypatch.setattr(session.time, "time", lambda: 1000.0)
+    with pytest.raises(session.StoreError):
+        asyncio.run(session.fetch_store("SSID"))
+
+
+def test_missing_auth_field_raises_session_expired(monkeypatch):
+    # 200이지만 userinfo에 sub가 없으면(=만료 추정) SessionExpired로 재로그인 유도.
+    _core_stubs(monkeypatch)
+
+    class _RA:
+        def reauth(self, s, ssid):
+            from src.models import TokenSet
+            return TokenSet(access_token="AT")
+        fetch_userinfo = staticmethod(lambda s, a: {})  # sub 누락
+        fetch_entitlements = staticmethod(lambda s, a: "ENT")
+        fetch_shard = staticmethod(lambda s, a: "kr")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
     with pytest.raises(session.SessionExpired):

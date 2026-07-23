@@ -13,6 +13,13 @@ def test_parse_skinlevel():
     assert meta.icon.endswith("displayicon.png")
 
 
+def test_parse_skinlevel_falls_back_on_null_name():
+    # displayName이 null이면 SkinMeta 검증 크래시 없이 uuid[:8] 폴백.
+    meta = parse_skinlevel({"data": {
+        "uuid": "ABCDEFGH1234", "displayName": None, "displayIcon": "http://x/i.png"}})
+    assert meta.name == "ABCDEFGH" and meta.icon == "http://x/i.png"
+
+
 def test_cache_path_is_language_scoped():
     p_ko = _cache_path("ABC", "ko-KR")
     p_en = _cache_path("ABC", "en-US")
@@ -77,6 +84,37 @@ def test_build_tier_index_maps_level_to_tier():
     assert idx["L1"]["n"] == "디럭스"       # " 에디션" 접미사 제거
     assert idx["L2"]["i"] == "http://ic"
     assert "L3" not in idx  # 알 수 없는 티어는 제외
+
+
+def test_build_tier_index_tolerates_bad_highlight_color():
+    # highlightColor가 빈 문자열이어도 int("",16) 크래시 없이 0으로 폴백.
+    class _S:
+        def get(self, url, params=None):
+            if "contenttiers" in url:
+                data = [{"uuid": "T1", "highlightColor": "", "devName": "Free",
+                         "displayName": "무료", "displayIcon": ""}]
+            else:
+                data = [{"contentTierUuid": "T1", "levels": [{"uuid": "L1"}]}]
+            return _FakeResp({"data": data})
+    idx = valapi.build_tier_index(_S())
+    assert idx["L1"]["c"] == 0
+
+
+def test_atomic_write_json_roundtrip_and_replace(tmp_path):
+    p = str(tmp_path / "x.json")
+    valapi._atomic_write_json(p, {"a": 1})
+    assert json.load(open(p)) == {"a": 1}
+    valapi._atomic_write_json(p, {"a": 2})  # 원자적 교체
+    assert json.load(open(p)) == {"a": 2}
+
+
+def test_resolve_item_falls_back_when_no_display_name(tmp_path, monkeypatch):
+    # displayName이 None인 200 응답 → 이름 미스로 취급 → item_id[:8] 폴백(None 이름 캐시 방지).
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _FakeSession({"data": {"displayName": None, "displayIcon": "http://x/i.png"}})
+    name, icon = valapi.resolve_item(
+        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "ABCDEFGH1", lang="ko-KR")
+    assert name == "ABCDEFGH" and icon == ""
 
 
 def test_client_version_is_cached():

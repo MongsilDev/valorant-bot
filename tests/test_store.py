@@ -23,8 +23,8 @@ def test_parse_bundle_handles_null_totals():
         "DurationRemainingInSeconds": None,
     }}}
     b = parse_bundle(data)
-    assert b["base"] == 0 and b["disc"] == 0 and b["pct"] == 0
-    assert b["count"] == 0 and b["remaining"] == 0
+    assert b.base == 0 and b.disc == 0 and b.pct == 0
+    assert b.count == 0 and b.remaining == 0
 
 
 def test_parse_bundle_normal():
@@ -35,4 +35,4 @@ def test_parse_bundle_normal():
         "DurationRemainingInSeconds": 10800,
     }}}
     b = parse_bundle(data)
-    assert b["base"] == 2375 and b["disc"] == 1425 and b["pct"] == 40 and b["count"] == 3
+    assert b.base == 2375 and b.disc == 1425 and b.pct == 40 and b.count == 3
