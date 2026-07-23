@@ -101,6 +101,22 @@ def parse_accessory(data: dict):
     return out, ac.get("AccessoryStoreRemainingDurationInSeconds", 0)
 
 
+def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
+                         client_version: str) -> str:
+    """장착 플레이어 카드 UUID (발로란트 프로필 사진). 없으면 ""."""
+    headers = {
+        "Authorization": f"Bearer {tokens.access_token}",
+        "X-Riot-Entitlements-JWT": tokens.entitlements_token,
+        "X-Riot-ClientPlatform": _PLATFORM,
+        "X-Riot-ClientVersion": client_version,
+    }
+    r = session.get(
+        f"https://pd.{shard}.a.pvp.net/personalization/v2/players/{puuid}/playerloadout",
+        headers=headers)
+    r.raise_for_status()
+    return (r.json().get("Identity") or {}).get("PlayerCardID") or ""
+
+
 def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:
     """지갑 잔액: VP / KC."""
     headers = {

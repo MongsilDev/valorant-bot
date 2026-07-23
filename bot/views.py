@@ -40,11 +40,14 @@ def build_header_embed(display_name: str, result, reset_unix: int) -> discord.Em
     # 상단 고정: 닉네임 + 잔액. 시각은 보고 있는 상점(구역)의 만료(<t:t>=시각, <t:R>=남음).
     who = result.riot_id or display_name
     time_line = f"<t:{reset_unix}:R> | <t:{reset_unix}:t>\n" if reset_unix else ""  # 남은시간 | 시각
-    return discord.Embed(
+    e = discord.Embed(
         title=who,
         description=f"{time_line}{vp_label()} {result.vp:,}   {kc_label()} {result.kc:,}",
         colour=VALORANT_RED,
     )
+    if getattr(result, "card_icon", ""):
+        e.set_thumbnail(url=result.card_icon)  # 장착 플레이어 카드 = 발로란트 프로필 사진
+    return e
 
 
 def _daily_embeds(result) -> list:

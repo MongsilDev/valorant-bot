@@ -73,6 +73,7 @@ class StoreResult:
     accessory: list = field(default_factory=list)      # Accessory (장식)
     vp: int = 0                                        # 지갑 VP
     kc: int = 0                                        # 지갑 KC
+    card_icon: str = ""                                # 장착 플레이어 카드 아이콘(프로필 사진)
     night_reset: int = 0                               # 야시장 만료(unix) — 상점마다 다름
     accessory_reset: int = 0                           # 장식 만료(unix)
 
@@ -187,10 +188,18 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         w = store.fetch_wallet(s, t, puuid, shard, ver)
         return w["vp"], w["kc"]
 
+    def _profile():
+        # 장착 플레이어 카드(프로필 사진). 아이콘은 resolve_item의 meta 파일캐시 재사용.
+        card_id = store.fetch_player_card_id(s, t, puuid, shard, ver)
+        if not card_id:
+            return ""
+        return valapi.resolve_item(s, valapi.CARD_TYPE_ID, card_id)[1]
+
     night, night_rem = _safe("야시장", _night, ([], 0))
     bundles = _safe("번들", _bundles, [])
     accessory, acc_rem = _safe("장식", _accessory, ([], 0))
     vp, kc = _safe("지갑", _wallet, (0, 0))
+    card_icon = _safe("프로필", _profile, "")
 
     # 상점마다 만료시간이 다름 → 각각 분 올림해 정각으로 맞춤(API가 …:59:59로 주므로).
     def _reset(rem):
@@ -199,7 +208,7 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         bi.reset_unix = _reset(bi.reset_unix)  # 남은초 → 만료 시각(번들별)
     return StoreResult(skins=skins, reset_unix=_reset(remaining), riot_id=riot_id,
                        night_market=night, bundles=bundles, accessory=accessory,
-                       vp=vp, kc=kc,
+                       vp=vp, kc=kc, card_icon=card_icon,
                        night_reset=_reset(night_rem),
                        accessory_reset=_reset(acc_rem))
 

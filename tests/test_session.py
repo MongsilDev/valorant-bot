@@ -40,6 +40,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         parse_accessory = staticmethod(
             lambda raw: ([AccessoryItem(type_id="T1", item_id="A1", kc=4000)], 14400))
         fetch_wallet = staticmethod(lambda s, t, p, sh, v: {"vp": 100, "kc": 200})
+        fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "CARD1")
 
     monkeypatch.setattr(session, "store", _ST())
 
@@ -54,6 +55,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         tier_color = staticmethod(lambda s, uuid: 0x112233 if uuid in ("U1", "N1") else None)
         resolve_bundle = staticmethod(lambda s, aid: ("매치데이", "bicon"))
         resolve_item = staticmethod(lambda s, t, i: ("스프레이", "aicon"))
+        CARD_TYPE_ID = "T-card"
 
     monkeypatch.setattr(session, "valapi", _VA())
     monkeypatch.setattr(session.time, "time", lambda: 1000.0)
@@ -66,6 +68,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert res.skins[1].tier_color is None
     assert res.riot_id == "몽실#KR1"
     assert res.vp == 100 and res.kc == 200  # 지갑 잔액
+    assert res.card_icon == "aicon"  # 장착 플레이어 카드 아이콘(resolve_item 경유)
     # 야시장 — 이름·할인·티어색(스킨이므로 적용)
     assert res.night_market[0].name == "스킨-N1" and res.night_market[0].disc == 517
     assert res.night_market[0].tier_color == 0x112233

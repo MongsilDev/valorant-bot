@@ -72,12 +72,14 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
     return parse_skinlevel(data)
 
 
+CARD_TYPE_ID = "3f296c07-64c3-494c-923b-fe692a4fa1bd"  # 플레이어 카드 (프로필 아이콘 해석에도 사용)
+
 # ItemTypeID → valorant-api 엔드포인트 (장식/번들 아이템 이름 해석용)
 _ITEM_ENDPOINTS = {
     "e7c63390-eda7-46e0-bb7a-a6abdacd2433": "weapons/skinlevels",  # 스킨
     "d5f120f8-ff8c-4aac-92ea-f2b5acbe9475": "sprays",              # 스프레이
     "dd3bf334-87f3-40bd-b043-682a57a8dc3a": "buddies",             # 총기 부적
-    "3f296c07-64c3-494c-923b-fe692a4fa1bd": "playercards",         # 플레이어 카드
+    CARD_TYPE_ID: "playercards",                                   # 플레이어 카드
     "de7caa6b-adf7-4588-bbd1-143831e786c6": "playertitles",        # 타이틀
     "01bb38e1-da47-4e6a-9b3d-945fe4655707": "agents",              # 요원
     "03a572de-4234-31ed-d344-ababa488f981": "flex",                # 플렉스 (2026-07 번들 실측)

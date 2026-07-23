@@ -10,6 +10,7 @@ def _full_result():
         skins=[StoreSkin("리버 밴달", 1775, "http://x/gun.png", tier_color=0x5A9FE2),
                StoreSkin("프라임 팬텀", 1775, "")],
         reset_unix=1000, riot_id="몽실#KR1", vp=323, kc=3444,
+        card_icon="http://x/card.png",
         night_market=[NightSkin("콘벡스 오퍼레이터", 517, 875, 41, tier_color=0x8B5CF6)],
         bundles=[BundleInfo("매치데이", 1425, 2375, 40, 3, reset_unix=3000, items=[
             BundleItemView("매치데이 부적", 675, 405, amount=2, icon="http://x/buddy.png"),
@@ -47,6 +48,7 @@ def test_store_view_daily_default_header_balance_and_skins():
     assert emb[0].title == "몽실#KR1"                      # 헤더 = 닉네임
     assert "<t:1000:R> | <t:1000:t>" in emb[0].description  # 남은시간 | 시각 (순서)
     assert "323" in emb[0].description and "3,444" in emb[0].description  # 잔액
+    assert emb[0].thumbnail.url == "http://x/card.png"     # 프로필(장착 플레이어 카드)
     assert "리버 밴달" in emb[1].description
     assert emb[1].thumbnail.url == "http://x/gun.png"      # 썸네일 유지
     assert emb[2].thumbnail.url is None
