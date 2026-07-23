@@ -34,7 +34,7 @@ def reauth(session, ssid: str) -> TokenSet:
         "response_type": "token id_token",
         "scope": "account openid",
     }
-    r = session.get("https://auth.riotgames.com/authorize", params=params, allow_redirects=False)
+    r = session.get("https://auth.riotgames.com/authorize", params=params, follow_redirects=False)
     loc = r.headers.get("location", "")
     if "access_token" not in loc:
         raise ValueError(f"reauth 실패(ssid 만료/무효?): status={r.status_code} loc={loc[:120]}")
