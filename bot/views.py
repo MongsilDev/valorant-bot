@@ -13,46 +13,96 @@ def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
     return view
 
 
-def build_store_embeds(display_name: str, result) -> list:
-    # 상점 카드는 embed로 렌더한다. embed 썸네일은 Components V2 Section Thumbnail(정사각 크롭)과
-    # 달리 이미지 가로 비율을 유지해 컴팩트한 가로 스트립으로 보인다(JETTBOT과 동일 방식).
+def build_header_embed(display_name: str, result) -> discord.Embed:
+    # 항상 상단 고정: 닉네임 + 초기화/남은시간 + 잔액(VP·KC)
     who = result.riot_id or display_name
-    vp = VP_EMOJI or "VP"  # 공식 아이콘(이모지) 있으면 대체, 없으면 텍스트
+    vp = VP_EMOJI or "VP"
     kc = KC_EMOJI or "KC"
-    r = result.reset_unix  # 09:00 정각으로 맞춤. <t:t>=초기화 시각, <t:R>=남은시간(실시간)
-    # 헤더: 닉네임 + 타임스탬프 + 잔액(VP·KC)
-    header = discord.Embed(
+    r = result.reset_unix  # 09:00 정각. <t:t>=초기화 시각, <t:R>=남은시간(실시간)
+    return discord.Embed(
         title=who,
         description=f"<t:{r}:t> | <t:{r}:R>\n{vp} {result.vp:,}   {kc} {result.kc:,}",
         colour=VALORANT_RED,
     )
-    embeds = [header]
-    # 오늘의 상점 (스킨별 썸네일)
+
+
+def _daily_embeds(result) -> list:
+    vp = VP_EMOJI or "VP"
+    out = []
     for sk in result.skins:
         price = f"{vp} {sk.cost_vp:,}" if VP_EMOJI else f"{sk.cost_vp:,} VP"
         e = discord.Embed(description=f"**{sk.name}**\n{price}")
         if sk.tier_color is not None:
-            e.colour = sk.tier_color  # 등급은 좌측 색 바로만 표기
+            e.colour = sk.tier_color
         if sk.icon:
             e.set_thumbnail(url=sk.icon)
-        embeds.append(e)
-    # 야시장 (할인 스킨, 활성 시에만)
-    if result.night_market:
-        lines = [f"**{n.name}** {vp} {n.disc:,} ~~{n.base:,}~~ (-{n.pct}%)"
-                 for n in result.night_market]
-        embeds.append(discord.Embed(title="야시장", description="\n".join(lines), colour=0x8B5CF6))
-    # 번들
-    if result.bundle:
-        b = result.bundle
-        embeds.append(discord.Embed(
-            title=f"번들 {b.name}",
-            description=f"{vp} {b.disc:,} ~~{b.base:,}~~ (-{b.pct}%)\n{b.count}종 구성",
-            colour=0xF59E0B))
-    # 장식 (킹덤 크레딧)
-    if result.accessory:
-        lines = [f"**{a.name}** {kc} {a.kc:,}" for a in result.accessory]
-        embeds.append(discord.Embed(title="장식", description="\n".join(lines), colour=0x14B8A6))
-    return embeds
+        out.append(e)
+    return out
+
+
+def _night_embed(result) -> discord.Embed:
+    vp = VP_EMOJI or "VP"
+    lines = [f"**{n.name}** {vp} {n.disc:,} ~~{n.base:,}~~ (-{n.pct}%)" for n in result.night_market]
+    return discord.Embed(title="야시장", description="\n".join(lines), colour=0x8B5CF6)
+
+
+def _bundle_embed(result) -> discord.Embed:
+    b = result.bundle
+    vp = VP_EMOJI or "VP"
+    return discord.Embed(
+        title=f"번들 {b.name}",
+        description=f"{vp} {b.disc:,} ~~{b.base:,}~~ (-{b.pct}%)\n{b.count}종 구성",
+        colour=0xF59E0B)
+
+
+def _accessory_embed(result) -> discord.Embed:
+    kc = KC_EMOJI or "KC"
+    lines = [f"**{a.name}** {kc} {a.kc:,}" for a in result.accessory]
+    return discord.Embed(title="장식", description="\n".join(lines), colour=0x14B8A6)
+
+
+class StoreView(discord.ui.View):
+    """버튼으로 상점 구역을 전환. 잔액 헤더는 항상 상단 고정."""
+
+    def __init__(self, display_name: str, result):
+        super().__init__(timeout=600)
+        self.display_name = display_name
+        self.result = result
+        self.section = "daily"
+        sections = [("오늘의 상점", "daily")]
+        if result.night_market:
+            sections.append(("야시장", "night"))
+        if result.bundle:
+            sections.append(("번들", "bundle"))
+        if result.accessory:
+            sections.append(("장식", "accessory"))
+        for label, sec in sections:
+            btn = discord.ui.Button(
+                label=label, custom_id=sec,
+                style=discord.ButtonStyle.primary if sec == "daily" else discord.ButtonStyle.secondary)
+            btn.callback = self._make_cb(sec)
+            self.add_item(btn)
+
+    def embeds(self) -> list:
+        header = build_header_embed(self.display_name, self.result)
+        if self.section == "daily":
+            return [header] + _daily_embeds(self.result)
+        if self.section == "night":
+            return [header, _night_embed(self.result)]
+        if self.section == "bundle":
+            return [header, _bundle_embed(self.result)]
+        if self.section == "accessory":
+            return [header, _accessory_embed(self.result)]
+        return [header]
+
+    def _make_cb(self, sec: str):
+        async def cb(interaction: discord.Interaction):
+            self.section = sec
+            for item in self.children:
+                item.style = (discord.ButtonStyle.primary if item.custom_id == sec
+                              else discord.ButtonStyle.secondary)
+            await interaction.response.edit_message(embeds=self.embeds(), view=self)
+        return cb
 
 
 def build_login_view(deadline_unix: int) -> ui.LayoutView:

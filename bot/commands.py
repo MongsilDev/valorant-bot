@@ -36,8 +36,8 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await interaction.followup.send(
                 view=views.build_text_view(f"상점 조회 실패: {e}"), ephemeral=True)
             return
-        await interaction.followup.send(
-            embeds=views.build_store_embeds(interaction.user.display_name, result))
+        view = views.StoreView(interaction.user.display_name, result)
+        await interaction.followup.send(embeds=view.embeds(), view=view)
 
 
 async def _send_account(interaction: discord.Interaction, db):
