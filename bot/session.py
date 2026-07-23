@@ -1,4 +1,5 @@
 import asyncio
+import concurrent.futures as cf
 import io
 import time
 from dataclasses import dataclass
@@ -38,6 +39,18 @@ def render_qr_png(url: str) -> bytes:
     return buf.getvalue()
 
 
+def _call(fn, *args):
+    # 병렬 호출용: 자체 세션 생성(httpx.Client는 스레드 동시사용 비안전) → 호출 → 정리.
+    s2 = new_session()
+    try:
+        return fn(s2, *args)
+    finally:
+        try:
+            s2.close()
+        except Exception:
+            pass
+
+
 def _fetch_store_sync(ssid: str) -> StoreResult:
     s = new_session()
     try:
@@ -45,15 +58,20 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
     except Exception as e:
         raise SessionExpired(str(e))
     try:
-        info = riot_auth.fetch_userinfo(s, access)
+        # reauth 이후 서로 독립인 3개 호출을 병렬로 (userinfo/entitlements/client_version).
+        with cf.ThreadPoolExecutor(max_workers=3) as ex:
+            f_info = ex.submit(_call, riot_auth.fetch_userinfo, access)
+            f_ent = ex.submit(_call, riot_auth.fetch_entitlements, access)
+            f_ver = ex.submit(_call, valapi.client_version)
+            info = f_info.result()
+            ent = f_ent.result()
+            ver = f_ver.result()
         puuid = info["sub"]
         acct = info.get("acct") or {}
         gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
         riot_id = f"{gn}#{tl}" if gn and tl else ""
-        t = TokenSet(access_token=access)
-        t.entitlements_token = riot_auth.fetch_entitlements(s, access)
+        t = TokenSet(access_token=access, entitlements_token=ent)
         shard = riot_auth.fetch_shard(s, access)
-        ver = valapi.client_version(s)
         raw = store.fetch_storefront(s, t, puuid, shard, ver)
         offers, remaining = store.parse_storefront(raw)
         skins = []
