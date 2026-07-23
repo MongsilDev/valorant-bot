@@ -32,6 +32,7 @@ class NightSkin:
     base: int
     pct: int
     icon: str = ""
+    tier_color: int | None = None
 
 
 @dataclass
@@ -61,6 +62,9 @@ class StoreResult:
     accessory: list = field(default_factory=list)      # Accessory (장식)
     vp: int = 0                                        # 지갑 VP
     kc: int = 0                                        # 지갑 KC
+    night_reset: int = 0                               # 야시장 만료(unix) — 상점마다 다름
+    bundle_reset: int = 0                              # 번들 만료(unix)
+    accessory_reset: int = 0                           # 장식 만료(unix)
 
 
 def render_qr_png(url: str) -> bytes:
@@ -111,33 +115,42 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
             color = valapi.tier_color(s, o.skin_uuid)
             skins.append(StoreSkin(name=meta.name, cost_vp=o.cost_vp, icon=meta.icon,
                                    tier_color=color))
-        # 야시장(BonusStore) — 활성 시에만
-        night = []
-        for x in (store.parse_night_market(raw) or []):
-            nm = valapi.resolve(s, x["skin_uuid"], lang="ko-KR")
-            night.append(NightSkin(name=nm.name, disc=x["disc"], base=x["base"],
-                                   pct=x["pct"], icon=nm.icon))
+        # 야시장(BonusStore) — 활성 시에만. 스킨이라 티어색도 적용.
+        night, night_rem = [], 0
+        nm_parsed = store.parse_night_market(raw)
+        if nm_parsed:
+            nm_offers, night_rem = nm_parsed
+            for x in nm_offers:
+                nm = valapi.resolve(s, x["skin_uuid"], lang="ko-KR")
+                night.append(NightSkin(name=nm.name, disc=x["disc"], base=x["base"], pct=x["pct"],
+                                       icon=nm.icon, tier_color=valapi.tier_color(s, x["skin_uuid"])))
         # 번들(FeaturedBundle)
-        bundle = None
+        bundle, bundle_rem = None, 0
         b = store.parse_bundle(raw)
         if b:
             bname, bicon = valapi.resolve_bundle(s, b["data_asset_id"])
             bundle = BundleInfo(name=bname, disc=b["disc"], base=b["base"], pct=b["pct"],
                                 count=b["count"], icon=bicon)
+            bundle_rem = b["remaining"]
         # 장식(AccessoryStore) — 킹덤크레딧
         accessory = []
-        for x in store.parse_accessory(raw):
+        acc_items, acc_rem = store.parse_accessory(raw)
+        for x in acc_items:
             aname, aicon = valapi.resolve_item(s, x["type_id"], x["item_id"])
             accessory.append(Accessory(name=aname, kc=x["kc"], icon=aicon))
         # 지갑 잔액
         wallet = store.fetch_wallet(s, t, puuid, shard, ver)
     except Exception as e:
         raise StoreError(str(e))
-    # API가 23:59:59 UTC(=08:59:59 KST)로 remaining을 줌 → 분 올림해 09:00:00 정각에 맞춤.
-    reset_unix = ((int(time.time()) + remaining + 59) // 60) * 60
-    return StoreResult(skins=skins, reset_unix=reset_unix, riot_id=riot_id,
+
+    # 상점마다 만료시간이 다름 → 각각 분 올림해 정각으로 맞춤(API가 …:59:59로 주므로).
+    def _reset(rem):
+        return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
+    return StoreResult(skins=skins, reset_unix=_reset(remaining), riot_id=riot_id,
                        night_market=night, bundle=bundle, accessory=accessory,
-                       vp=wallet["vp"], kc=wallet["kc"])
+                       vp=wallet["vp"], kc=wallet["kc"],
+                       night_reset=_reset(night_rem), bundle_reset=_reset(bundle_rem),
+                       accessory_reset=_reset(acc_rem))
 
 
 async def fetch_store(ssid: str) -> StoreResult:

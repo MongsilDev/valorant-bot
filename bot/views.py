@@ -13,15 +13,15 @@ def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
     return view
 
 
-def build_header_embed(display_name: str, result) -> discord.Embed:
-    # 항상 상단 고정: 닉네임 + 초기화/남은시간 + 잔액(VP·KC)
+def build_header_embed(display_name: str, result, reset_unix: int) -> discord.Embed:
+    # 상단 고정: 닉네임 + 잔액. 시각은 보고 있는 상점(구역)의 만료(<t:t>=시각, <t:R>=남음).
     who = result.riot_id or display_name
     vp = VP_EMOJI or "VP"
     kc = KC_EMOJI or "KC"
-    r = result.reset_unix  # 09:00 정각. <t:t>=초기화 시각, <t:R>=남은시간(실시간)
+    time_line = f"<t:{reset_unix}:t> | <t:{reset_unix}:R>\n" if reset_unix else ""
     return discord.Embed(
         title=who,
-        description=f"<t:{r}:t> | <t:{r}:R>\n{vp} {result.vp:,}   {kc} {result.kc:,}",
+        description=f"{time_line}{vp} {result.vp:,}   {kc} {result.kc:,}",
         colour=VALORANT_RED,
     )
 
@@ -45,8 +45,9 @@ def _night_embeds(result) -> list:
     out = []
     for n in result.night_market:
         e = discord.Embed(
-            description=f"**{n.name}**\n{vp} {n.disc:,} ~~{n.base:,}~~ (-{n.pct}%)",
-            colour=0x8B5CF6)
+            description=f"**{n.name}**\n{vp} {n.disc:,} ~~{n.base:,}~~ (-{n.pct}%)")
+        if n.tier_color is not None:
+            e.colour = n.tier_color   # 야시장도 스킨이라 티어 대표색 적용
         if n.icon:
             e.set_thumbnail(url=n.icon)
         out.append(e)
@@ -79,10 +80,11 @@ def _accessory_embeds(result) -> list:
 class StoreView(discord.ui.View):
     """버튼으로 상점 구역을 전환. 잔액 헤더는 항상 상단 고정."""
 
-    def __init__(self, display_name: str, result):
-        super().__init__(timeout=600)
+    def __init__(self, display_name: str, result, owner_id: int):
+        super().__init__(timeout=600)  # 10분 무동작 시 버튼 만료(재시작 시에도 만료)
         self.display_name = display_name
         self.result = result
+        self.owner_id = owner_id  # 명령 실행자만 전환 가능
         self.section = "daily"
         sections = [("오늘의 상점", "daily")]
         if result.night_market:
@@ -98,8 +100,12 @@ class StoreView(discord.ui.View):
             btn.callback = self._make_cb(sec)
             self.add_item(btn)
 
+    def _reset_for(self, sec: str) -> int:
+        return {"night": self.result.night_reset, "bundle": self.result.bundle_reset,
+                "accessory": self.result.accessory_reset}.get(sec, self.result.reset_unix)
+
     def embeds(self) -> list:
-        header = build_header_embed(self.display_name, self.result)
+        header = build_header_embed(self.display_name, self.result, self._reset_for(self.section))
         if self.section == "night":
             return [header] + _night_embeds(self.result)
         if self.section == "bundle":
@@ -107,6 +113,14 @@ class StoreView(discord.ui.View):
         if self.section == "accessory":
             return [header] + _accessory_embeds(self.result)
         return [header] + _daily_embeds(self.result)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.owner_id:
+            await interaction.response.send_message(
+                "이 상점은 명령을 실행한 사람만 전환할 수 있어요. `/상점`으로 직접 열어보세요.",
+                ephemeral=True)
+            return False
+        return True
 
     def _make_cb(self, sec: str):
         async def cb(interaction: discord.Interaction):

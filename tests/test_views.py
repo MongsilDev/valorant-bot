@@ -9,43 +9,51 @@ def _full_result():
         skins=[StoreSkin("리버 밴달", 1775, "http://x/gun.png", tier_color=0x5A9FE2),
                StoreSkin("프라임 팬텀", 1775, "")],
         reset_unix=1000, riot_id="몽실#KR1", vp=323, kc=3444,
-        night_market=[NightSkin("콘벡스 오퍼레이터", 517, 875, 41)],
+        night_market=[NightSkin("콘벡스 오퍼레이터", 517, 875, 41, tier_color=0x8B5CF6)],
         bundle=BundleInfo("매치데이", 1425, 2375, 40, 3),
-        accessory=[Accessory("이동 배치 실시 스프레이", 4000)])
+        accessory=[Accessory("이동 배치 실시 스프레이", 4000)],
+        night_reset=2000, bundle_reset=3000, accessory_reset=4000)
 
 
 def test_store_view_buttons_for_available_sections():
-    v = views.StoreView("몽실", _full_result())
+    v = views.StoreView("몽실", _full_result(), owner_id=7)
     assert [c.custom_id for c in v.children] == ["daily", "night", "bundle", "accessory"]
     assert [c.label for c in v.children] == ["오늘의 상점", "야시장", "번들", "장식"]
+    assert v.owner_id == 7  # 명령 실행자만 전환
 
 
 def test_store_view_daily_default_header_balance_and_skins():
-    v = views.StoreView("몽실", _full_result())
+    v = views.StoreView("몽실", _full_result(), owner_id=7)
     emb = v.embeds()  # 기본 = 오늘의 상점
     assert emb[0].title == "몽실#KR1"                      # 헤더 = 닉네임
-    assert "<t:1000:t> | <t:1000:R>" in emb[0].description
+    assert "<t:1000:t> | <t:1000:R>" in emb[0].description  # 오늘의상점 만료
     assert "323" in emb[0].description and "3,444" in emb[0].description  # 잔액
     assert "리버 밴달" in emb[1].description
     assert emb[1].thumbnail.url == "http://x/gun.png"      # 썸네일 유지
     assert emb[2].thumbnail.url is None
 
 
-def test_store_view_switch_sections():
-    v = views.StoreView("몽실", _full_result())
+def test_store_view_switch_sections_and_per_store_time():
+    v = views.StoreView("몽실", _full_result(), owner_id=7)
     v.section = "night"
     emb = v.embeds()
     assert emb[0].title == "몽실#KR1"                      # 헤더 항상 고정
+    assert "<t:2000:t>" in emb[0].description              # 야시장은 야시장 만료(≠오늘)
     assert "콘벡스 오퍼레이터" in emb[1].description         # 야시장 스킨 per-item
     assert "517" in emb[1].description and "875" in emb[1].description and "41%" in emb[1].description
+    assert emb[1].colour.value == 0x8B5CF6                 # 야시장도 티어색 적용
     v.section = "bundle"
-    assert v.embeds()[1].title.startswith("번들")
+    b = v.embeds()
+    assert "<t:3000:t>" in b[0].description                # 번들 만료
+    assert b[1].title.startswith("번들")
     v.section = "accessory"
-    assert "이동 배치 실시 스프레이" in v.embeds()[1].description
+    a = v.embeds()
+    assert "<t:4000:t>" in a[0].description                # 장식 만료
+    assert "이동 배치 실시 스프레이" in a[1].description
 
 
 def test_store_view_only_daily_when_others_absent():
-    v = views.StoreView("몽실", StoreResult(skins=[], reset_unix=1, riot_id=""))
+    v = views.StoreView("몽실", StoreResult(skins=[], reset_unix=1, riot_id=""), owner_id=7)
     assert [c.custom_id for c in v.children] == ["daily"]   # 야시장/번들/장식 버튼 없음
     assert v.embeds()[0].title == "몽실"                    # display_name 폴백
 

@@ -22,8 +22,8 @@ def parse_storefront(data: dict) -> tuple[list[Offer], int]:
     return offers, remaining
 
 
-def parse_night_market(data: dict) -> list[dict] | None:
-    """야시장(BonusStore). 활성 시 스킨별 할인 정보, 비활성 시 None."""
+def parse_night_market(data: dict):
+    """야시장(BonusStore). 활성 시 (스킨할인 리스트, 남은초), 비활성 시 None."""
     bs = data.get("BonusStore")
     if not bs or not bs.get("BonusStoreOffers"):
         return None
@@ -35,7 +35,7 @@ def parse_night_market(data: dict) -> list[dict] | None:
             "disc": o["DiscountCosts"].get(VP_UUID, 0),
             "pct": o.get("DiscountPercent", 0),
         })
-    return out
+    return out, bs.get("BonusStoreRemainingDurationInSeconds", 0)
 
 
 def parse_bundle(data: dict) -> dict | None:
@@ -54,11 +54,11 @@ def parse_bundle(data: dict) -> dict | None:
     }
 
 
-def parse_accessory(data: dict) -> list[dict]:
-    """장식(AccessoryStore). 아이템 타입/ID + 킹덤크레딧 가격."""
+def parse_accessory(data: dict):
+    """장식(AccessoryStore). (아이템 리스트, 남은초)."""
     ac = data.get("AccessoryStore")
     if not ac:
-        return []
+        return [], 0
     out = []
     for o in ac.get("AccessoryStoreOffers", []):
         rw = o["Offer"]["Rewards"][0]
@@ -68,7 +68,7 @@ def parse_accessory(data: dict) -> list[dict]:
             "item_id": rw["ItemID"],
             "kc": cost[0] if cost else 0,
         })
-    return out
+    return out, ac.get("AccessoryStoreRemainingDurationInSeconds", 0)
 
 
 def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:

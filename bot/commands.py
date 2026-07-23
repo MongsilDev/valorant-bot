@@ -36,7 +36,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await interaction.followup.send(
                 view=views.build_text_view(f"상점 조회 실패: {e}"), ephemeral=True)
             return
-        view = views.StoreView(interaction.user.display_name, result)
+        view = views.StoreView(interaction.user.display_name, result, interaction.user.id)
         await interaction.followup.send(embeds=view.embeds(), view=view)
 
 
