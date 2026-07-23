@@ -60,7 +60,7 @@ def _bundle_embeds(result) -> list:
     e = discord.Embed(
         title=f"번들 {b.name}",
         description=f"{vp} {b.disc:,} ~~{b.base:,}~~ (-{b.pct}%)\n{b.count}종 구성",
-        colour=0xF59E0B)
+        colour=VALORANT_RED)  # 티어 없는 상점은 브랜드색 통일
     if b.icon:
         e.set_thumbnail(url=b.icon)
     return [e]
@@ -70,7 +70,7 @@ def _accessory_embeds(result) -> list:
     kc = KC_EMOJI or "KC"
     out = []
     for a in result.accessory:
-        e = discord.Embed(description=f"**{a.name}**\n{kc} {a.kc:,}", colour=0x14B8A6)
+        e = discord.Embed(description=f"**{a.name}**\n{kc} {a.kc:,}", colour=VALORANT_RED)
         if a.icon:
             e.set_thumbnail(url=a.icon)
         out.append(e)
