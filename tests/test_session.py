@@ -26,7 +26,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
-    from src.models import NightOffer, BundleData, AccessoryItem
+    from src.models import NightOffer, BundleData, BundleItem, AccessoryItem
 
     class _ST:
         fetch_storefront = staticmethod(lambda s, t, p, sh, v: {"raw": 1})
@@ -35,7 +35,8 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         parse_night_market = staticmethod(
             lambda raw: ([NightOffer(skin_uuid="N1", base=875, disc=517, pct=41)], 7200))
         parse_bundle = staticmethod(
-            lambda raw: BundleData(data_asset_id="B1", base=2375, disc=1425, pct=40, count=3, remaining=10800))
+            lambda raw: BundleData(data_asset_id="B1", base=2375, disc=1425, pct=40, count=3, remaining=10800,
+                                   items=[BundleItem(type_id="T1", item_id="BI1", amount=2, base=675, disc=405)]))
         parse_accessory = staticmethod(
             lambda raw: ([AccessoryItem(type_id="T1", item_id="A1", kc=4000)], 14400))
         fetch_wallet = staticmethod(lambda s, t, p, sh, v: {"vp": 100, "kc": 200})
@@ -70,6 +71,10 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert res.night_market[0].tier_color == 0x112233
     # 번들 / 장식
     assert res.bundle.name == "매치데이" and res.bundle.count == 3
+    # 번들 구성 상세 — resolve_item으로 이름·아이콘 해석 + 수량/개별가 유지
+    assert len(res.bundle.items) == 1
+    assert res.bundle.items[0].name == "스프레이" and res.bundle.items[0].icon == "aicon"
+    assert res.bundle.items[0].amount == 2 and res.bundle.items[0].disc == 405
     assert res.accessory[0].name == "스프레이"
     # 상점별 만료시간이 전부 다름 (각각 분 올림)
     assert res.reset_unix == 4620      # daily 1000+3600

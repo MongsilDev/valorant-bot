@@ -36,6 +36,15 @@ class NightSkin:
 
 
 @dataclass
+class BundleItemView:
+    name: str
+    base: int         # 개별 원가(VP)
+    disc: int         # 개별 할인가(VP)
+    amount: int = 1
+    icon: str = ""
+
+
+@dataclass
 class BundleInfo:
     name: str
     disc: int
@@ -43,6 +52,7 @@ class BundleInfo:
     pct: int
     count: int
     icon: str = ""
+    items: list = field(default_factory=list)  # BundleItemView (구성 상세)
 
 
 @dataclass
@@ -158,8 +168,11 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         if not b:
             return None, 0
         bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
+        items = [BundleItemView(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
+                                base=x.base, disc=x.disc, amount=x.amount, icon=nm[1])
+                 for x in b.items]
         return BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
-                          count=b.count, icon=bicon), b.remaining
+                          count=b.count, icon=bicon, items=items), b.remaining
 
     def _accessory():
         acc_items, rem = store.parse_accessory(raw)

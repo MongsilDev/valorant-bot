@@ -1,7 +1,7 @@
 import base64
 import json
 
-from src.models import Offer, NightOffer, BundleData, AccessoryItem, TokenSet
+from src.models import Offer, NightOffer, BundleData, BundleItem, AccessoryItem, TokenSet
 
 VP_UUID = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"  # 발로란트 포인트
 KC_UUID = "85ca954a-41f2-ce94-9b45-8ca3dd39a00d"  # 킹덤 크레딧
@@ -48,6 +48,19 @@ def parse_bundle(data: dict) -> BundleData | None:
     if not fb or not fb.get("Bundle"):
         return None
     b = fb["Bundle"]
+    # 구성 아이템 상세: Items[].Item.{ItemTypeID,ItemID,Amount} + 개별 원가/할인가.
+    items = []
+    for it in (b.get("Items") or []):
+        ref = (it.get("Item") or {}) if isinstance(it, dict) else {}
+        if not ref.get("ItemID"):
+            continue
+        items.append(BundleItem(
+            type_id=ref.get("ItemTypeID") or "",
+            item_id=ref["ItemID"],
+            amount=ref.get("Amount") or 1,
+            base=int(it.get("BasePrice") or 0),
+            disc=int(it.get("DiscountedPrice") or 0),
+        ))
     # 필드가 JSON null로 올 수 있음(레거시 단수 Bundle) → `or` 로 None·부재 모두 방어.
     return BundleData(
         data_asset_id=b["DataAssetID"],
@@ -56,6 +69,7 @@ def parse_bundle(data: dict) -> BundleData | None:
         pct=int((b.get("TotalDiscountPercent") or 0) * 100),
         count=len(b.get("Items") or []),
         remaining=b.get("DurationRemainingInSeconds") or 0,
+        items=items,
     )
 
 

@@ -1,7 +1,8 @@
 import discord
 
 from bot import views
-from bot.session import StoreResult, StoreSkin, NightSkin, BundleInfo, Accessory
+from bot.session import (StoreResult, StoreSkin, NightSkin, BundleInfo, BundleItemView,
+                         Accessory)
 
 
 def _full_result():
@@ -10,7 +11,10 @@ def _full_result():
                StoreSkin("프라임 팬텀", 1775, "")],
         reset_unix=1000, riot_id="몽실#KR1", vp=323, kc=3444,
         night_market=[NightSkin("콘벡스 오퍼레이터", 517, 875, 41, tier_color=0x8B5CF6)],
-        bundle=BundleInfo("매치데이", 1425, 2375, 40, 3),
+        bundle=BundleInfo("매치데이", 1425, 2375, 40, 3, items=[
+            BundleItemView("매치데이 부적", 675, 405, amount=2, icon="http://x/buddy.png"),
+            BundleItemView("매치데이 스프레이", 325, 195),
+        ]),
         accessory=[Accessory("이동 배치 실시 스프레이", 4000)],
         night_reset=2000, bundle_reset=3000, accessory_reset=4000)
 
@@ -46,6 +50,12 @@ def test_store_view_switch_sections_and_per_store_time():
     b = v.embeds()
     assert "<t:3000:t>" in b[0].description                # 번들 만료
     assert b[1].title.startswith("번들")
+    # 구성 아이템 상세 카드 — 수량·개별 할인가·썸네일
+    assert len(b) == 4                                     # 헤더+요약+아이템2
+    assert "매치데이 부적" in b[2].description and "x2" in b[2].description
+    assert "405" in b[2].description and "675" in b[2].description
+    assert b[2].thumbnail.url == "http://x/buddy.png"
+    assert "매치데이 스프레이" in b[3].description and "x1" not in b[3].description
     v.section = "accessory"
     a = v.embeds()
     assert "<t:4000:t>" in a[0].description                # 장식 만료

@@ -19,6 +19,14 @@ class NightOffer(BaseModel):
     pct: int         # 할인율(%)
 
 
+class BundleItem(BaseModel):
+    type_id: str     # ItemTypeID
+    item_id: str     # ItemID
+    amount: int      # 수량
+    base: int        # 개별 원가(VP)
+    disc: int        # 개별 할인가(VP)
+
+
 class BundleData(BaseModel):
     data_asset_id: str
     base: int        # 총 원가(VP)
@@ -26,6 +34,7 @@ class BundleData(BaseModel):
     pct: int         # 할인율(%)
     count: int       # 구성 아이템 수
     remaining: int   # 만료까지 남은 초
+    items: list[BundleItem] = []  # 구성 아이템 상세
 
 
 class AccessoryItem(BaseModel):

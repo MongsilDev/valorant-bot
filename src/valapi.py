@@ -80,6 +80,7 @@ _ITEM_ENDPOINTS = {
     "3f296c07-64c3-494c-923b-fe692a4fa1bd": "playercards",         # 플레이어 카드
     "de7caa6b-adf7-4588-bbd1-143831e786c6": "playertitles",        # 타이틀
     "01bb38e1-da47-4e6a-9b3d-945fe4655707": "agents",              # 요원
+    "03a572de-4234-31ed-d344-ababa488f981": "flex",                # 플렉스 (2026-07 번들 실측)
 }
 
 

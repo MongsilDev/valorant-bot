@@ -25,14 +25,27 @@ def test_parse_bundle_handles_null_totals():
     b = parse_bundle(data)
     assert b.base == 0 and b.disc == 0 and b.pct == 0
     assert b.count == 0 and b.remaining == 0
+    assert b.items == []
 
 
-def test_parse_bundle_normal():
+def test_parse_bundle_normal_with_items():
+    # Items[] 실구조(2026-07 실측): Item.{ItemTypeID,ItemID,Amount} + BasePrice/DiscountedPrice.
     data = {"FeaturedBundle": {"Bundle": {
         "DataAssetID": "B1",
         "TotalBaseCost": {VP_UUID: 2375}, "TotalDiscountedCost": {VP_UUID: 1425},
-        "TotalDiscountPercent": 0.4, "Items": [1, 2, 3],
+        "TotalDiscountPercent": 0.4,
+        "Items": [
+            {"Item": {"ItemTypeID": "T-buddy", "ItemID": "I1", "Amount": 2},
+             "BasePrice": 675, "DiscountedPrice": 405, "DiscountPercent": 0.4},
+            {"Item": {"ItemTypeID": "T-spray", "ItemID": "I2", "Amount": 1},
+             "BasePrice": 325, "DiscountedPrice": 195, "DiscountPercent": 0.4},
+            {"Item": {}},  # ItemID 없는 이상 항목은 상세에서 제외
+        ],
         "DurationRemainingInSeconds": 10800,
     }}}
     b = parse_bundle(data)
     assert b.base == 2375 and b.disc == 1425 and b.pct == 40 and b.count == 3
+    assert len(b.items) == 2  # 이상 항목 제외
+    assert b.items[0].item_id == "I1" and b.items[0].amount == 2
+    assert b.items[0].base == 675 and b.items[0].disc == 405
+    assert b.items[1].type_id == "T-spray"

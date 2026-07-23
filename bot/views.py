@@ -63,9 +63,19 @@ def _night_embeds(result) -> list:
 
 def _bundle_embeds(result) -> list:
     b = result.bundle
-    desc = f"{_discount_line(vp_label(), b.disc, b.base, b.pct)}\n{b.count}종 구성"
+    vp = vp_label()
+    desc = f"{_discount_line(vp, b.disc, b.base, b.pct)}\n{b.count}종 구성"
     # 티어 없는 상점은 브랜드색 통일
-    return [_card(desc, title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
+    out = [_card(desc, title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
+    # 구성 아이템 상세 — 헤더(1)+요약(1) 포함 embed 10개 한도라 최대 8종 표시.
+    for it in b.items[:8]:
+        name = f"**{it.name}**" + (f" x{it.amount}" if it.amount > 1 else "")
+        if it.disc and it.disc < it.base:
+            price = f"{vp} {it.disc:,} ~~{it.base:,}~~"
+        else:
+            price = f"{vp} {it.base:,}"
+        out.append(_card(f"{name}\n{price}", colour=VALORANT_RED, icon=it.icon))
+    return out
 
 
 def _accessory_embeds(result) -> list:
