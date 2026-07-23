@@ -39,8 +39,13 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
         return parse_skinlevel(json.load(open(cpath)))
     r = session.get(f"https://valorant-api.com/v1/weapons/skinlevels/{uuid}",
                     params={"language": lang})
+    # 비200(신규스킨 404·레이트리밋 429·5xx)이나 스키마 이상 시 폴백 + 캐시 안 함(에러응답 오염 방지).
+    if r.status_code != 200:
+        return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
     data = r.json()
-    json.dump(data, open(cpath, "w"))
+    if not isinstance(data.get("data"), dict):
+        return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
+    json.dump(data, open(cpath, "w"))  # 성공만 캐시
     return parse_skinlevel(data)
 
 

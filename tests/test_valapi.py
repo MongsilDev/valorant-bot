@@ -21,21 +21,23 @@ def test_cache_path_is_language_scoped():
 
 
 class _FakeResp:
-    def __init__(self, payload):
+    def __init__(self, payload, status=200):
         self._p = payload
+        self.status_code = status
 
     def json(self):
         return self._p
 
 
 class _FakeSession:
-    def __init__(self, payload):
+    def __init__(self, payload, status=200):
         self._p = payload
+        self.status = status
         self.last_params = None
 
     def get(self, url, params=None):
         self.last_params = params
-        return _FakeResp(self._p)
+        return _FakeResp(self._p, self.status)
 
 
 def test_resolve_passes_language_and_caches(tmp_path, monkeypatch):
@@ -46,6 +48,16 @@ def test_resolve_passes_language_and_caches(tmp_path, monkeypatch):
     assert meta.name == "리버 밴달"
     assert sess.last_params == {"language": "ko-KR"}
     assert (tmp_path / "skin_ko-KR_U1.json").exists()
+
+
+def test_resolve_falls_back_and_skips_cache_on_error(tmp_path, monkeypatch):
+    # 비200(404 등)이면 폴백 SkinMeta 반환 + 에러응답을 캐시에 쓰지 않음(오염 방지).
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _FakeSession({"status": 404, "error": "not found"}, status=404)
+    meta = valapi.resolve(sess, "BADUUID12", lang="ko-KR")
+    assert meta.name == "BADUUID1"  # uuid[:8] 폴백
+    assert meta.icon == ""
+    assert not (tmp_path / "skin_ko-KR_BADUUID12.json").exists()  # 캐시 안 함
 
 
 class _TierSession:

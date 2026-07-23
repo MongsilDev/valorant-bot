@@ -44,13 +44,14 @@ def parse_bundle(data: dict) -> dict | None:
     if not fb or not fb.get("Bundle"):
         return None
     b = fb["Bundle"]
+    # 필드가 JSON null로 올 수 있음(레거시 단수 Bundle) → `or` 로 None·부재 모두 방어.
     return {
         "data_asset_id": b["DataAssetID"],
-        "base": int(b.get("TotalBaseCost", {}).get(VP_UUID, 0)),
-        "disc": int(b.get("TotalDiscountedCost", {}).get(VP_UUID, 0)),
-        "pct": int(b.get("TotalDiscountPercent", 0) * 100),
-        "count": len(b.get("Items", [])),
-        "remaining": b.get("DurationRemainingInSeconds", 0),
+        "base": int((b.get("TotalBaseCost") or {}).get(VP_UUID, 0)),
+        "disc": int((b.get("TotalDiscountedCost") or {}).get(VP_UUID, 0)),
+        "pct": int((b.get("TotalDiscountPercent") or 0) * 100),
+        "count": len(b.get("Items") or []),
+        "remaining": b.get("DurationRemainingInSeconds") or 0,
     }
 
 

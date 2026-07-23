@@ -87,6 +87,7 @@ class StoreView(discord.ui.View):
         self.result = result
         self.owner_id = owner_id  # 명령 실행자만 전환 가능
         self.section = "daily"
+        self.message = None  # commands가 전송 후 채움 → on_timeout에서 버튼 비활성화용
         sections = [("오늘의 상점", "daily")]
         if result.night_market:
             sections.append(("야시장", "night"))
@@ -114,6 +115,16 @@ class StoreView(discord.ui.View):
         if self.section == "accessory":
             return [header] + _accessory_embeds(self.result)
         return [header] + _daily_embeds(self.result)
+
+    async def on_timeout(self):
+        # 10분 무동작 만료 시 버튼을 비활성화해 '상호작용 실패' 대신 회색 버튼으로 보이게.
+        for item in self.children:
+            item.disabled = True
+        if self.message:
+            try:
+                await self.message.edit(view=self)
+            except Exception:
+                pass
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
