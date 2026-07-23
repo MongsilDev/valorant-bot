@@ -108,28 +108,30 @@ def create_qr_login(session, country_code: str = "ko-KR") -> dict:
             "qr_url": qr_url, "sdk_sid": sdk_sid, "country_code": country_code}
 
 
+def poll_once(session, sdk_sid: str, country_code: str = "ko-KR") -> str | None:
+    """단발 폴링: 승인 시 login_token, 대기중 None. 세션 만료/무효는 RuntimeError."""
+    headers = {"Accept": "application/json", "User-Agent": _UA_AUTHENTICATOR,
+               "Content-Type": "application/json", "country-code": country_code,
+               "baggage": f"sdksid={sdk_sid}", "traceparent": _trace()}
+    r = session.get("https://authenticate.riotgames.com/api/v1/login", headers=headers)
+    if r.status_code == 200:
+        d = r.json()
+        if d.get("type") == "success":
+            return d["success"]["login_token"]
+        return None
+    if r.status_code in (400, 401, 403, 404):
+        raise RuntimeError(f"QR 세션 만료/무효: {r.status_code} {r.text[:80]}")
+    return None
+
+
 def poll_qr_login(session, sdk_sid: str, country_code: str = "ko-KR",
                   timeout: int = 180, interval: int = 2) -> str:
-    """폰 승인까지 폴링. 승인되면 login_token 반환."""
-    base = {"Accept": "application/json", "User-Agent": _UA_AUTHENTICATOR,
-            "Content-Type": "application/json", "country-code": country_code}
+    """폰 승인까지 폴링. 승인되면 login_token 반환. (CLI용 블로킹 래퍼)"""
     deadline = time.time() + timeout
-    last_type = None
     while time.time() < deadline:
-        headers = {**base, "baggage": f"sdksid={sdk_sid}", "traceparent": _trace()}
-        r = session.get("https://authenticate.riotgames.com/api/v1/login", headers=headers)
-        if r.status_code == 200:
-            d = r.json()
-            t = d.get("type")
-            if t != last_type:
-                print(f"[poll] status={r.status_code} type={t}", flush=True)
-                last_type = t
-            if t == "success":
-                return d["success"]["login_token"]
-        else:
-            if r.status_code != last_type:
-                print(f"[poll] status={r.status_code} body={r.text[:120]}", flush=True)
-                last_type = r.status_code
+        token = poll_once(session, sdk_sid, country_code)
+        if token:
+            return token
         time.sleep(interval)
     raise TimeoutError("QR 승인 타임아웃")
 
