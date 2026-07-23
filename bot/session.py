@@ -1,7 +1,6 @@
 import asyncio
 import concurrent.futures as cf
 import io
-import time
 from dataclasses import dataclass
 
 from src.http import new_session
@@ -28,7 +27,7 @@ class StoreSkin:
 @dataclass
 class StoreResult:
     skins: list
-    reset_unix: int
+    remaining: int  # 갱신까지 남은 초
     riot_id: str = ""
 
 
@@ -82,7 +81,7 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
                                    tier_color=color))
     except Exception as e:
         raise StoreError(str(e))
-    return StoreResult(skins=skins, reset_unix=int(time.time()) + remaining, riot_id=riot_id)
+    return StoreResult(skins=skins, remaining=remaining, riot_id=riot_id)
 
 
 async def fetch_store(ssid: str) -> StoreResult:
