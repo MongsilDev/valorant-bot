@@ -24,9 +24,7 @@ def build_store_embeds(display_name: str, result) -> list:
     for sk in result.skins:
         e = discord.Embed(title=sk.name, description=f"{sk.cost_vp:,} VP")
         if sk.tier_color is not None:
-            e.colour = sk.tier_color
-        if sk.tier_name:
-            e.set_author(name=sk.tier_name, icon_url=sk.tier_icon or None)
+            e.colour = sk.tier_color  # 등급은 좌측 색 바로만 표기
         if sk.icon:
             e.set_thumbnail(url=sk.icon)
         embeds.append(e)

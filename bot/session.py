@@ -23,8 +23,6 @@ class StoreSkin:
     cost_vp: int
     icon: str
     tier_color: int | None = None
-    tier_name: str = ""
-    tier_icon: str = ""
 
 
 @dataclass
@@ -79,12 +77,9 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         skins = []
         for o in offers:
             meta = valapi.resolve(s, o.skin_uuid, lang="ko-KR")
-            tinfo = valapi.tier_info(s, o.skin_uuid)
-            skins.append(StoreSkin(
-                name=meta.name, cost_vp=o.cost_vp, icon=meta.icon,
-                tier_color=tinfo["c"] if tinfo else None,
-                tier_name=tinfo["n"] if tinfo else "",
-                tier_icon=tinfo["i"] if tinfo else ""))
+            color = valapi.tier_color(s, o.skin_uuid)
+            skins.append(StoreSkin(name=meta.name, cost_vp=o.cost_vp, icon=meta.icon,
+                                   tier_color=color))
     except Exception as e:
         raise StoreError(str(e))
     return StoreResult(skins=skins, reset_unix=int(time.time()) + remaining, riot_id=riot_id)

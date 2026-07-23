@@ -41,8 +41,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
             from src.models import SkinMeta
             return SkinMeta(uuid=uuid, name=f"스킨-{uuid}", icon=f"ic-{uuid}")
 
-        tier_info = staticmethod(
-            lambda s, uuid: {"c": 0x112233, "n": "디럭스", "i": "tic"} if uuid == "U1" else None)
+        tier_color = staticmethod(lambda s, uuid: 0x112233 if uuid == "U1" else None)
 
     monkeypatch.setattr(session, "valapi", _VA())
     monkeypatch.setattr(session.time, "time", lambda: 1000.0)
@@ -52,9 +51,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert res.skins[0].cost_vp == 1775
     assert res.skins[1].icon == "ic-U2"
     assert res.skins[0].tier_color == 0x112233
-    assert res.skins[0].tier_name == "디럭스"
     assert res.skins[1].tier_color is None
-    assert res.skins[1].tier_name == ""
     assert res.riot_id == "몽실#KR1"
     assert res.reset_unix == 1000 + 3600
 
