@@ -1,0 +1,183 @@
+import base64
+import json
+import os
+import re
+import time
+import uuid as _uuid
+
+from src.models import TokenSet
+
+# Riot Client user-agent (QR/Identity 플로우는 rso-authenticator/rso-auth UA를 기대)
+_UA_AUTHENTICATOR = "RiotGamesApi/24.9.1.4445 rso-authenticator (Windows;10;;Professional, x64) riot_client/0"
+_UA_RSO_AUTH = "RiotGamesApi/24.9.1.4445 rso-auth (Windows;10;;Professional, x64) riot_client/0"
+_UA_RSO_AUTH2 = "RiotGamesApi/24.10.1.4471 rso-auth (Windows;10;;Professional, x64) riot_client/0"
+
+
+def _trace() -> str:
+    return f"00-{_uuid.uuid4().hex}-{_uuid.uuid4().hex[:16]}-00"
+
+
+def _token_from_uri(uri: str) -> str:
+    m = re.search(r"access_token=([^&]+)", uri)
+    if not m:
+        raise ValueError(f"access_token 없음: {uri[:120]}")
+    return m.group(1)
+
+
+def reauth(session, ssid: str) -> TokenSet:
+    # ssid 쿠키 기반 재인증: GET /authorize → 303 리다이렉트 Location fragment에 access_token
+    session.cookies.set("ssid", ssid, domain="auth.riotgames.com")
+    params = {
+        "client_id": "play-valorant-web-prod",
+        "nonce": "1",
+        "redirect_uri": "https://playvalorant.com/opt_in",
+        "response_type": "token id_token",
+        "scope": "account openid",
+    }
+    r = session.get("https://auth.riotgames.com/authorize", params=params, allow_redirects=False)
+    loc = r.headers.get("location", "")
+    if "access_token" not in loc:
+        raise ValueError(f"reauth 실패(ssid 만료/무효?): status={r.status_code} loc={loc[:120]}")
+    return TokenSet(access_token=_token_from_uri(loc), ssid=ssid)
+
+
+def fetch_entitlements(session, access_token: str) -> str:
+    r = session.post("https://entitlements.auth.riotgames.com/api/token/v1",
+                     headers={"Authorization": f"Bearer {access_token}"}, json={})
+    return r.json()["entitlements_token"]
+
+
+def fetch_puuid(session, access_token: str) -> str:
+    r = session.get("https://auth.riotgames.com/userinfo",
+                    headers={"Authorization": f"Bearer {access_token}"})
+    return r.json()["sub"]
+
+
+_REGION_TO_SHARD = {
+    "na": "na", "latam": "na", "br": "na",
+    "eu": "eu", "ap": "ap", "kr": "kr",
+}
+
+
+def _decode_jwt_payload(token: str) -> dict:
+    payload = token.split(".")[1]
+    payload += "=" * (-len(payload) % 4)
+    return json.loads(base64.urlsafe_b64decode(payload))
+
+
+def fetch_shard(session, access_token: str) -> str:
+    # storefront shard를 access_token의 dat.r(region)에서 도출.
+    # PAS(riot-geo) 엔드포인트는 메서드/스키마가 불안정해 토큰 클레임을 신뢰원으로 사용.
+    dat = _decode_jwt_payload(access_token).get("dat", {})
+    region = str(dat.get("r", "")).lower()
+    return _REGION_TO_SHARD.get(region, region or "na")
+
+
+# ---- QR (Riot Mobile) 로그인 ----
+# 출처: Riot Client의 login-with-QR 플로우 (riot-auth-manager 리버싱).
+
+def create_qr_login(session, country_code: str = "ko-KR") -> dict:
+    """QR 로그인 세션 생성. suuid/cluster/timestamp + qr_url + sdk_sid 반환.
+    이후 poll은 반드시 같은 session(쿠키 공유)으로."""
+    sdk_sid = str(_uuid.uuid4())
+    language = country_code.replace("-", "_")
+    base = {
+        "Accept": "application/json",
+        "baggage": f"sdksid={sdk_sid}",
+        "traceparent": _trace(),
+        "country-code": country_code,
+    }
+    # warmup: auth 컨텍스트 확립
+    session.get("https://auth.riotgames.com/.well-known/openid-configuration",
+                headers={**base, "User-Agent": _UA_RSO_AUTH})
+    # QR 로그인 세션 생성
+    r = session.post(
+        "https://authenticate.riotgames.com/api/v1/login",
+        headers={**base, "User-Agent": _UA_AUTHENTICATOR, "Content-Type": "application/json"},
+        json={"client_id": "riot-client", "language": language, "platform": "windows",
+              "remember": False, "type": "auth", "qrcode": {}},
+    )
+    d = r.json()
+    cluster, suuid, ts = d.get("cluster"), d.get("suuid"), d.get("timestamp")
+    if not (cluster and suuid and ts):
+        raise RuntimeError(f"QR 세션 생성 실패({r.status_code}): {str(d)[:200]}")
+    qr_url = (f"https://qrlogin.riotgames.com/riotmobile?cluster={cluster}"
+              f"&suuid={suuid}&timestamp={ts}"
+              f"&utm_source=riotclient&utm_medium=client&utm_campaign=qrlogin-riotmobile")
+    return {"suuid": suuid, "cluster": cluster, "timestamp": ts,
+            "qr_url": qr_url, "sdk_sid": sdk_sid, "country_code": country_code}
+
+
+def poll_qr_login(session, sdk_sid: str, country_code: str = "ko-KR",
+                  timeout: int = 180, interval: int = 2) -> str:
+    """폰 승인까지 폴링. 승인되면 login_token 반환."""
+    base = {"Accept": "application/json", "User-Agent": _UA_AUTHENTICATOR,
+            "Content-Type": "application/json", "country-code": country_code}
+    deadline = time.time() + timeout
+    last_type = None
+    while time.time() < deadline:
+        headers = {**base, "baggage": f"sdksid={sdk_sid}", "traceparent": _trace()}
+        r = session.get("https://authenticate.riotgames.com/api/v1/login", headers=headers)
+        if r.status_code == 200:
+            d = r.json()
+            t = d.get("type")
+            if t != last_type:
+                print(f"[poll] status={r.status_code} type={t}", flush=True)
+                last_type = t
+            if t == "success":
+                return d["success"]["login_token"]
+        else:
+            if r.status_code != last_type:
+                print(f"[poll] status={r.status_code} body={r.text[:120]}", flush=True)
+                last_type = r.status_code
+        time.sleep(interval)
+    raise TimeoutError("QR 승인 타임아웃")
+
+
+def exchange_login_token(login_token: str) -> TokenSet:
+    """login_token → access_token + ssid (fresh 세션)."""
+    from src.http import new_session
+    s = new_session()
+    sdk_sid = str(_uuid.uuid4())
+    base = {"Accept": "application/json", "Content-Type": "application/json",
+            "User-Agent": _UA_RSO_AUTH2, "baggage": f"sdksid={sdk_sid}",
+            "traceparent": _trace()}
+    r1 = s.post("https://auth.riotgames.com/api/v1/login-token", headers=base,
+                json={"authentication_type": None, "code_verifier": "",
+                      "login_token": login_token, "persist_login": False})
+    if r1.status_code != 204:
+        raise RuntimeError(f"login-token 제출 실패: {r1.status_code} {r1.text[:120]}")
+    r2 = s.post("https://auth.riotgames.com/api/v1/authorization", headers=base,
+                json={"acr_values": "", "claims": "", "client_id": "riot-client",
+                      "code_challenge": "", "code_challenge_method": "",
+                      "nonce": str(_uuid.uuid4()), "redirect_uri": "http://localhost/redirect",
+                      "response_type": "token id_token",
+                      "scope": "openid link ban lol_region account"})
+    if r2.status_code != 200:
+        raise RuntimeError(f"authorization 실패: {r2.status_code} {r2.text[:120]}")
+    uri = r2.json()["response"]["parameters"]["uri"]
+    ssid = ""
+    try:
+        ssid = s.cookies.get("ssid") or ""
+    except Exception:
+        ssid = ""
+    return TokenSet(access_token=_token_from_uri(uri), ssid=ssid)
+
+
+def login_via_qr(session, country_code: str = "ko-KR", qr_url_file: str = None,
+                 timeout: int = 180) -> TokenSet:
+    """QR 로그인 전체: 세션 생성 → QR 표시 → 폴링 → 토큰 교환. TokenSet(access_token, ssid)."""
+    import qrcode
+    info = create_qr_login(session, country_code)
+    if qr_url_file:
+        with open(qr_url_file, "w") as f:
+            f.write(info["qr_url"])
+    qr = qrcode.QRCode()
+    qr.add_data(info["qr_url"])
+    qr.print_ascii()
+    os.makedirs(".cache", exist_ok=True)
+    qr.make_image().save(".cache/login_qr.png")
+    print("Riot Mobile 앱으로 위 QR 스캔(또는 폰에서 아래 URL 열기) 후 승인:")
+    print(info["qr_url"], flush=True)
+    login_token = poll_qr_login(session, info["sdk_sid"], country_code, timeout=timeout)
+    return exchange_login_token(login_token)
