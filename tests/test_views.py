@@ -11,19 +11,34 @@ def _full_result():
                StoreSkin("프라임 팬텀", 1775, "")],
         reset_unix=1000, riot_id="몽실#KR1", vp=323, kc=3444,
         night_market=[NightSkin("콘벡스 오퍼레이터", 517, 875, 41, tier_color=0x8B5CF6)],
-        bundle=BundleInfo("매치데이", 1425, 2375, 40, 3, items=[
+        bundles=[BundleInfo("매치데이", 1425, 2375, 40, 3, reset_unix=3000, items=[
             BundleItemView("매치데이 부적", 675, 405, amount=2, icon="http://x/buddy.png"),
             BundleItemView("매치데이 스프레이", 325, 195),
-        ]),
+        ])],
         accessory=[Accessory("이동 배치 실시 스프레이", 4000)],
-        night_reset=2000, bundle_reset=3000, accessory_reset=4000)
+        night_reset=2000, accessory_reset=4000)
 
 
 def test_store_view_buttons_for_available_sections():
     v = views.StoreView("몽실", _full_result(), owner_id=7)
-    assert [c.custom_id for c in v.children] == ["daily", "night", "accessory", "bundle"]
+    assert [c.custom_id for c in v.children] == ["daily", "night", "accessory", "bundle:0"]
     assert [c.label for c in v.children] == ["오늘의 상점", "야시장", "장식", "번들"]
     assert v.owner_id == 7  # 명령 실행자만 전환
+
+
+def test_store_view_multiple_bundles_get_named_buttons():
+    # 동시 운영 번들 2개 → 버튼도 2개, 라벨은 번들 이름으로 구분. 탭별 만료·내용 독립.
+    r = _full_result()
+    r.bundles.append(BundleInfo("아콜라이트", 2930, 4180, 30, 7, reset_unix=5000,
+                                items=[BundleItemView("아콜라이트 밴달", 1775, 1240)]))
+    v = views.StoreView("몽실", r, owner_id=7)
+    assert [c.custom_id for c in v.children] == ["daily", "night", "accessory", "bundle:0", "bundle:1"]
+    assert [c.label for c in v.children][-2:] == ["매치데이", "아콜라이트"]  # 이름 라벨
+    v.section = "bundle:1"
+    e = v.embeds()
+    assert "<t:5000:t>" in e[0].description        # 두 번째 번들 만료
+    assert e[1].title == "번들 아콜라이트"
+    assert "아콜라이트 밴달" in e[2].description
 
 
 def test_store_view_daily_default_header_balance_and_skins():
@@ -46,7 +61,7 @@ def test_store_view_switch_sections_and_per_store_time():
     assert "콘벡스 오퍼레이터" in emb[1].description         # 야시장 스킨 per-item
     assert "517" in emb[1].description and "875" in emb[1].description and "41%" in emb[1].description
     assert emb[1].colour.value == 0x8B5CF6                 # 야시장도 티어색 적용
-    v.section = "bundle"
+    v.section = "bundle:0"
     b = v.embeds()
     assert "<t:3000:t>" in b[0].description                # 번들 만료
     assert b[1].title.startswith("번들")

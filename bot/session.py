@@ -53,6 +53,7 @@ class BundleInfo:
     count: int
     icon: str = ""
     items: list = field(default_factory=list)  # BundleItemView (구성 상세)
+    reset_unix: int = 0  # 번들별 만료(unix) — 동시 운영 번들마다 다를 수 있음
 
 
 @dataclass
@@ -68,12 +69,11 @@ class StoreResult:
     reset_unix: int  # 초기화 시각(unix) = 조회시각 + API remaining (원시값 그대로)
     riot_id: str = ""
     night_market: list = field(default_factory=list)  # NightSkin (야시장, 비활성 시 빈 리스트)
-    bundle: object = None                              # BundleInfo (번들)
+    bundles: list = field(default_factory=list)        # BundleInfo (동시 운영 번들 목록)
     accessory: list = field(default_factory=list)      # Accessory (장식)
     vp: int = 0                                        # 지갑 VP
     kc: int = 0                                        # 지갑 KC
     night_reset: int = 0                               # 야시장 만료(unix) — 상점마다 다름
-    bundle_reset: int = 0                              # 번들 만료(unix)
     accessory_reset: int = 0                           # 장식 만료(unix)
 
 
@@ -163,16 +163,18 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
                  for x in nm_offers]
         return items, rem
 
-    def _bundle():
-        b = store.parse_bundle(raw)
-        if not b:
-            return None, 0
-        bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
-        items = [BundleItemView(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
-                                base=x.base, disc=x.disc, amount=x.amount, icon=nm[1])
-                 for x in b.items]
-        return BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
-                          count=b.count, icon=bicon, items=items), b.remaining
+    def _bundles():
+        out = []
+        for b in store.parse_bundles(raw):
+            bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
+            items = [BundleItemView(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
+                                    base=x.base, disc=x.disc, amount=x.amount, icon=nm[1])
+                     for x in b.items]
+            # reset_unix에는 일단 남은초(remaining)를 담고, 아래에서 일괄 _reset 변환.
+            out.append(BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
+                                  count=b.count, icon=bicon, items=items,
+                                  reset_unix=b.remaining))
+        return out
 
     def _accessory():
         acc_items, rem = store.parse_accessory(raw)
@@ -186,17 +188,19 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         return w["vp"], w["kc"]
 
     night, night_rem = _safe("야시장", _night, ([], 0))
-    bundle, bundle_rem = _safe("번들", _bundle, (None, 0))
+    bundles = _safe("번들", _bundles, [])
     accessory, acc_rem = _safe("장식", _accessory, ([], 0))
     vp, kc = _safe("지갑", _wallet, (0, 0))
 
     # 상점마다 만료시간이 다름 → 각각 분 올림해 정각으로 맞춤(API가 …:59:59로 주므로).
     def _reset(rem):
         return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
+    for bi in bundles:
+        bi.reset_unix = _reset(bi.reset_unix)  # 남은초 → 만료 시각(번들별)
     return StoreResult(skins=skins, reset_unix=_reset(remaining), riot_id=riot_id,
-                       night_market=night, bundle=bundle, accessory=accessory,
+                       night_market=night, bundles=bundles, accessory=accessory,
                        vp=vp, kc=kc,
-                       night_reset=_reset(night_rem), bundle_reset=_reset(bundle_rem),
+                       night_reset=_reset(night_rem),
                        accessory_reset=_reset(acc_rem))
 
 

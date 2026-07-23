@@ -61,8 +61,8 @@ def _night_embeds(result) -> list:
                   colour=n.tier_color, icon=n.icon) for n in result.night_market]
 
 
-def _bundle_embeds(result) -> list:
-    b = result.bundle
+def _bundle_embeds(b) -> list:
+    # 번들 하나(BundleInfo)의 요약 + 구성 아이템 카드.
     vp = vp_label()
     desc = f"{_discount_line(vp, b.disc, b.base, b.pct)}\n{b.count}종 구성"
     # 티어 없는 상점은 브랜드색 통일
@@ -86,11 +86,11 @@ def _accessory_embeds(result) -> list:
 
 # 상점 구역 정의(표 주도): (key, 라벨, result의 아이템 속성, result의 만료 속성, embed 빌더, 항상 노출).
 # daily는 아이템이 비어도 항상 버튼 노출, 나머지는 해당 아이템이 있을 때만 추가.
+# 번들은 동시 운영 개수가 가변이라 표가 아닌 StoreView에서 동적 섹션("bundle:i")으로 처리.
 _SECTIONS = [
     ("daily",     "오늘의 상점", "skins",        "reset_unix",      _daily_embeds,     True),
     ("night",     "야시장",      "night_market", "night_reset",     _night_embeds,     False),
     ("accessory", "장식",        "accessory",    "accessory_reset", _accessory_embeds, False),
-    ("bundle",    "번들",        "bundle",       "bundle_reset",    _bundle_embeds,    False),
 ]
 _SECTION_BY_KEY = {s[0]: s for s in _SECTIONS}
 
@@ -111,16 +111,30 @@ class StoreView(discord.ui.View):
             btn = discord.ui.Button(label=label, custom_id=key, style=self._style(key))
             btn.callback = self._make_cb(key)
             self.add_item(btn)
+        # 번들 버튼(동적): 1개면 "번들", 여러 개면 번들 이름으로 구분.
+        for i, b in enumerate(result.bundles):
+            key = f"bundle:{i}"
+            label = "번들" if len(result.bundles) == 1 else b.name
+            btn = discord.ui.Button(label=label, custom_id=key, style=self._style(key))
+            btn.callback = self._make_cb(key)
+            self.add_item(btn)
 
     def _style(self, key: str) -> discord.ButtonStyle:
         return (discord.ButtonStyle.primary if key == self.section
                 else discord.ButtonStyle.secondary)
 
+    def _bundle_at(self, sec: str):
+        return self.result.bundles[int(sec.split(":", 1)[1])]
+
     def _reset_for(self, sec: str) -> int:
+        if sec.startswith("bundle:"):
+            return self._bundle_at(sec).reset_unix
         return getattr(self.result, _SECTION_BY_KEY[sec][3])
 
     def embeds(self) -> list:
         header = build_header_embed(self.display_name, self.result, self._reset_for(self.section))
+        if self.section.startswith("bundle:"):
+            return [header, *_bundle_embeds(self._bundle_at(self.section))]
         builder = _SECTION_BY_KEY[self.section][4]
         return [header, *builder(self.result)]
 

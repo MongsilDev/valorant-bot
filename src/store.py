@@ -42,12 +42,19 @@ def parse_night_market(data: dict):
     return out, bs.get("BonusStoreRemainingDurationInSeconds", 0)
 
 
-def parse_bundle(data: dict) -> BundleData | None:
-    """번들(FeaturedBundle). 데이터에셋ID + 총 원가/할인가/할인율/구성수."""
+def parse_bundles(data: dict) -> list[BundleData]:
+    """번들(FeaturedBundle) 목록. 동시 운영 번들 여러 개(Bundles[]) 지원, 레거시 단수 Bundle 폴백."""
     fb = data.get("FeaturedBundle")
-    if not fb or not fb.get("Bundle"):
+    if not fb:
+        return []
+    raw_bundles = fb.get("Bundles") or ([fb["Bundle"]] if fb.get("Bundle") else [])
+    return [b for b in (_parse_one_bundle(rb) for rb in raw_bundles if rb) if b]
+
+
+def _parse_one_bundle(b: dict) -> BundleData | None:
+    """번들 하나. 데이터에셋ID + 총 원가/할인가/할인율/구성수 + 구성 아이템 상세."""
+    if not b.get("DataAssetID"):
         return None
-    b = fb["Bundle"]
     # 구성 아이템 상세: Items[].Item.{ItemTypeID,ItemID,Amount} + 개별 원가/할인가.
     items = []
     for it in (b.get("Items") or []):
