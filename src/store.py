@@ -1,7 +1,7 @@
 import base64
 import json
 
-from src.models import Offer, TokenSet
+from src.models import Offer, NightOffer, BundleData, AccessoryItem, TokenSet
 
 VP_UUID = "85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741"  # 발로란트 포인트
 KC_UUID = "85ca954a-41f2-ce94-9b45-8ca3dd39a00d"  # 킹덤 크레딧
@@ -23,52 +23,60 @@ def parse_storefront(data: dict) -> tuple[list[Offer], int]:
 
 
 def parse_night_market(data: dict):
-    """야시장(BonusStore). 활성 시 (스킨할인 리스트, 남은초), 비활성 시 None."""
+    """야시장(BonusStore). 활성 시 (list[NightOffer], 남은초), 비활성 시 None.
+    Rewards가 비어있는 이상 offer는 건너뛴다(전체 파싱 실패 방지)."""
     bs = data.get("BonusStore")
     if not bs or not bs.get("BonusStoreOffers"):
         return None
     out = []
     for o in bs["BonusStoreOffers"]:
-        out.append({
-            "skin_uuid": o["Offer"]["Rewards"][0]["ItemID"],
-            "base": o["Offer"]["Cost"].get(VP_UUID, 0),
-            "disc": o["DiscountCosts"].get(VP_UUID, 0),
-            "pct": o.get("DiscountPercent", 0),
-        })
+        rewards = (o.get("Offer") or {}).get("Rewards") or []
+        if not rewards:
+            continue
+        out.append(NightOffer(
+            skin_uuid=rewards[0]["ItemID"],
+            base=o["Offer"]["Cost"].get(VP_UUID, 0),
+            disc=o["DiscountCosts"].get(VP_UUID, 0),
+            pct=o.get("DiscountPercent", 0),
+        ))
     return out, bs.get("BonusStoreRemainingDurationInSeconds", 0)
 
 
-def parse_bundle(data: dict) -> dict | None:
+def parse_bundle(data: dict) -> BundleData | None:
     """번들(FeaturedBundle). 데이터에셋ID + 총 원가/할인가/할인율/구성수."""
     fb = data.get("FeaturedBundle")
     if not fb or not fb.get("Bundle"):
         return None
     b = fb["Bundle"]
     # 필드가 JSON null로 올 수 있음(레거시 단수 Bundle) → `or` 로 None·부재 모두 방어.
-    return {
-        "data_asset_id": b["DataAssetID"],
-        "base": int((b.get("TotalBaseCost") or {}).get(VP_UUID, 0)),
-        "disc": int((b.get("TotalDiscountedCost") or {}).get(VP_UUID, 0)),
-        "pct": int((b.get("TotalDiscountPercent") or 0) * 100),
-        "count": len(b.get("Items") or []),
-        "remaining": b.get("DurationRemainingInSeconds") or 0,
-    }
+    return BundleData(
+        data_asset_id=b["DataAssetID"],
+        base=int((b.get("TotalBaseCost") or {}).get(VP_UUID, 0)),
+        disc=int((b.get("TotalDiscountedCost") or {}).get(VP_UUID, 0)),
+        pct=int((b.get("TotalDiscountPercent") or 0) * 100),
+        count=len(b.get("Items") or []),
+        remaining=b.get("DurationRemainingInSeconds") or 0,
+    )
 
 
 def parse_accessory(data: dict):
-    """장식(AccessoryStore). (아이템 리스트, 남은초)."""
+    """장식(AccessoryStore). (list[AccessoryItem], 남은초).
+    Rewards가 비어있는 이상 offer는 건너뛴다."""
     ac = data.get("AccessoryStore")
     if not ac:
         return [], 0
     out = []
     for o in ac.get("AccessoryStoreOffers", []):
-        rw = o["Offer"]["Rewards"][0]
+        rewards = (o.get("Offer") or {}).get("Rewards") or []
+        if not rewards:
+            continue
+        rw = rewards[0]
         cost = list(o["Offer"].get("Cost", {}).values())
-        out.append({
-            "type_id": rw["ItemTypeID"],
-            "item_id": rw["ItemID"],
-            "kc": cost[0] if cost else 0,
-        })
+        out.append(AccessoryItem(
+            type_id=rw["ItemTypeID"],
+            item_id=rw["ItemID"],
+            kc=cost[0] if cost else 0,
+        ))
     return out, ac.get("AccessoryStoreRemainingDurationInSeconds", 0)
 
 

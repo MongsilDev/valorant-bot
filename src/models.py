@@ -12,6 +12,28 @@ class Offer(BaseModel):
     cost_vp: int
 
 
+class NightOffer(BaseModel):
+    skin_uuid: str   # 야시장 스킨 레벨 UUID
+    base: int        # 원가(VP)
+    disc: int        # 할인가(VP)
+    pct: int         # 할인율(%)
+
+
+class BundleData(BaseModel):
+    data_asset_id: str
+    base: int        # 총 원가(VP)
+    disc: int        # 총 할인가(VP)
+    pct: int         # 할인율(%)
+    count: int       # 구성 아이템 수
+    remaining: int   # 만료까지 남은 초
+
+
+class AccessoryItem(BaseModel):
+    type_id: str     # ItemTypeID
+    item_id: str     # ItemID
+    kc: int          # 가격(킹덤 크레딧)
+
+
 class SkinMeta(BaseModel):
     uuid: str
     name: str
