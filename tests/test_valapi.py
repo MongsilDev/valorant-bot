@@ -63,3 +63,23 @@ def test_build_tier_index_maps_level_to_color():
     assert idx["L1"] == 0x5a9fe2
     assert idx["L2"] == 0x5a9fe2
     assert "L3" not in idx  # 알 수 없는 티어는 제외
+
+
+def test_client_version_is_cached():
+    valapi._VERSION_CACHE["v"] = None
+    valapi._VERSION_CACHE["t"] = 0.0
+    calls = {"n": 0}
+
+    class _R:
+        def json(self):
+            return {"data": {"riotClientVersion": "1.2.3"}}
+
+    class _S:
+        def get(self, url, params=None):
+            calls["n"] += 1
+            return _R()
+
+    s = _S()
+    assert valapi.client_version(s) == "1.2.3"
+    assert valapi.client_version(s) == "1.2.3"
+    assert calls["n"] == 1  # 두 번째 호출은 네트워크 안 탐(캐시)

@@ -1,5 +1,6 @@
 import json
 import os
+import time
 
 from src.models import SkinMeta
 
@@ -12,9 +13,19 @@ def parse_skinlevel(data: dict) -> SkinMeta:
     return SkinMeta(uuid=d["uuid"], name=d["displayName"], icon=d.get("displayIcon") or "")
 
 
+_VERSION_CACHE = {"v": None, "t": 0.0}
+_VERSION_TTL = 6 * 3600  # 클라이언트 버전은 패치 때만 바뀜 → 6시간 캐시
+
+
 def client_version(session) -> str:
+    now = time.time()
+    if _VERSION_CACHE["v"] and now - _VERSION_CACHE["t"] < _VERSION_TTL:
+        return _VERSION_CACHE["v"]
     r = session.get("https://valorant-api.com/v1/version")
-    return r.json()["data"]["riotClientVersion"]
+    v = r.json()["data"]["riotClientVersion"]
+    _VERSION_CACHE["v"] = v
+    _VERSION_CACHE["t"] = now
+    return v
 
 
 def _cache_path(uuid: str, lang: str) -> str:
