@@ -47,10 +47,15 @@ def fetch_entitlements(session, access_token: str) -> str:
     return r.json()["entitlements_token"]
 
 
-def fetch_puuid(session, access_token: str) -> str:
+def fetch_userinfo(session, access_token: str) -> dict:
+    # sub(puuid) + acct.game_name/tag_line(Riot ID) 한 번에.
     r = session.get("https://auth.riotgames.com/userinfo",
                     headers={"Authorization": f"Bearer {access_token}"})
-    return r.json()["sub"]
+    return r.json()
+
+
+def fetch_puuid(session, access_token: str) -> str:
+    return fetch_userinfo(session, access_token)["sub"]
 
 
 _REGION_TO_SHARD = {
