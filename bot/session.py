@@ -86,69 +86,103 @@ def _call(fn, *args):
             pass
 
 
+def _safe(label: str, fn, default):
+    """선택 상점 조회를 best-effort로 — 실패해도 로그만 남기고 default 반환(핵심 상점은 유지)."""
+    try:
+        return fn()
+    except Exception as e:
+        print(f"[valorant-bot] {label} 조회 실패(생략):", e, flush=True)
+        return default
+
+
 def _fetch_store_sync(ssid: str) -> StoreResult:
     s = new_session()
     try:
         access = riot_auth.reauth(s, ssid).access_token
     except Exception as e:
         raise SessionExpired(str(e))
+
+    # 인증 3종 병렬(userinfo/entitlements/client_version).
     try:
-        # reauth 이후 서로 독립인 3개 호출을 병렬로 (userinfo/entitlements/client_version).
         with cf.ThreadPoolExecutor(max_workers=3) as ex:
             f_info = ex.submit(_call, riot_auth.fetch_userinfo, access)
             f_ent = ex.submit(_call, riot_auth.fetch_entitlements, access)
             f_ver = ex.submit(_call, valapi.client_version)
-            info = f_info.result()
-            ent = f_ent.result()
+            # userinfo/entitlements는 200이어도 필드 누락 시 = 토큰 사실상 만료 → 재로그인 유도.
+            try:
+                info = f_info.result()
+                ent = f_ent.result()
+                puuid = info["sub"]
+                acct = info.get("acct") or {}
+            except KeyError as e:
+                raise SessionExpired(f"인증 응답 필드 없음(만료 추정): {e}")
+            # client_version은 서드파티(valorant-api) 조회 — 실패는 ssid 만료와 무관(StoreError).
             ver = f_ver.result()
-        puuid = info["sub"]
-        acct = info.get("acct") or {}
-        gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
-        riot_id = f"{gn}#{tl}" if gn and tl else ""
-        t = TokenSet(access_token=access, entitlements_token=ent)
+    except SessionExpired:
+        raise
+    except Exception as e:
+        raise StoreError(str(e))
+
+    gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
+    riot_id = f"{gn}#{tl}" if gn and tl else ""
+    t = TokenSet(access_token=access, entitlements_token=ent)
+
+    # 핵심: 오늘의 상점(daily). 여기 실패는 표시할 게 없으므로 전체 실패.
+    try:
         shard = riot_auth.fetch_shard(s, access)
         raw = store.fetch_storefront(s, t, puuid, shard, ver)
         offers, remaining = store.parse_storefront(raw)
-        skins = []
-        for o in offers:
-            meta = valapi.resolve(s, o.skin_uuid, lang="ko-KR")
-            color = valapi.tier_color(s, o.skin_uuid)
-            skins.append(StoreSkin(name=meta.name, cost_vp=o.cost_vp, icon=meta.icon,
-                                   tier_color=color))
-        # 야시장(BonusStore) — 활성 시에만. 스킨이라 티어색도 적용.
-        night, night_rem = [], 0
-        nm_parsed = store.parse_night_market(raw)
-        if nm_parsed:
-            nm_offers, night_rem = nm_parsed
-            for x in nm_offers:
-                nm = valapi.resolve(s, x["skin_uuid"], lang="ko-KR")
-                night.append(NightSkin(name=nm.name, disc=x["disc"], base=x["base"], pct=x["pct"],
-                                       icon=nm.icon, tier_color=valapi.tier_color(s, x["skin_uuid"])))
-        # 번들(FeaturedBundle)
-        bundle, bundle_rem = None, 0
-        b = store.parse_bundle(raw)
-        if b:
-            bname, bicon = valapi.resolve_bundle(s, b["data_asset_id"])
-            bundle = BundleInfo(name=bname, disc=b["disc"], base=b["base"], pct=b["pct"],
-                                count=b["count"], icon=bicon)
-            bundle_rem = b["remaining"]
-        # 장식(AccessoryStore) — 킹덤크레딧
-        accessory = []
-        acc_items, acc_rem = store.parse_accessory(raw)
-        for x in acc_items:
-            aname, aicon = valapi.resolve_item(s, x["type_id"], x["item_id"])
-            accessory.append(Accessory(name=aname, kc=x["kc"], icon=aicon))
-        # 지갑 잔액
-        wallet = store.fetch_wallet(s, t, puuid, shard, ver)
+        skins = [
+            StoreSkin(name=(m := valapi.resolve(s, o.skin_uuid, lang="ko-KR")).name,
+                      cost_vp=o.cost_vp, icon=m.icon,
+                      tier_color=valapi.tier_color(s, o.skin_uuid))
+            for o in offers
+        ]
     except Exception as e:
         raise StoreError(str(e))
+
+    # 선택 상점 — 각각 독립 best-effort (하나 실패해도 핵심·나머지 유지).
+    def _night():
+        parsed = store.parse_night_market(raw)
+        if not parsed:
+            return [], 0
+        nm_offers, rem = parsed
+        items = [NightSkin(name=(m := valapi.resolve(s, x.skin_uuid, lang="ko-KR")).name,
+                           disc=x.disc, base=x.base, pct=x.pct, icon=m.icon,
+                           tier_color=valapi.tier_color(s, x.skin_uuid))
+                 for x in nm_offers]
+        return items, rem
+
+    def _bundle():
+        b = store.parse_bundle(raw)
+        if not b:
+            return None, 0
+        bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
+        return BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
+                          count=b.count, icon=bicon), b.remaining
+
+    def _accessory():
+        acc_items, rem = store.parse_accessory(raw)
+        items = [Accessory(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
+                           kc=x.kc, icon=nm[1])
+                 for x in acc_items]
+        return items, rem
+
+    def _wallet():
+        w = store.fetch_wallet(s, t, puuid, shard, ver)
+        return w["vp"], w["kc"]
+
+    night, night_rem = _safe("야시장", _night, ([], 0))
+    bundle, bundle_rem = _safe("번들", _bundle, (None, 0))
+    accessory, acc_rem = _safe("장식", _accessory, ([], 0))
+    vp, kc = _safe("지갑", _wallet, (0, 0))
 
     # 상점마다 만료시간이 다름 → 각각 분 올림해 정각으로 맞춤(API가 …:59:59로 주므로).
     def _reset(rem):
         return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
     return StoreResult(skins=skins, reset_unix=_reset(remaining), riot_id=riot_id,
                        night_market=night, bundle=bundle, accessory=accessory,
-                       vp=wallet["vp"], kc=wallet["kc"],
+                       vp=vp, kc=kc,
                        night_reset=_reset(night_rem), bundle_reset=_reset(bundle_rem),
                        accessory_reset=_reset(acc_rem))
 
