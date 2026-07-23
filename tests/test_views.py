@@ -26,7 +26,7 @@ def test_store_view_daily_default_header_balance_and_skins():
     v = views.StoreView("몽실", _full_result(), owner_id=7)
     emb = v.embeds()  # 기본 = 오늘의 상점
     assert emb[0].title == "몽실#KR1"                      # 헤더 = 닉네임
-    assert "<t:1000:t> | <t:1000:R>" in emb[0].description  # 오늘의상점 만료
+    assert "<t:1000:R> | <t:1000:t>" in emb[0].description  # 남은시간 | 시각 (순서)
     assert "323" in emb[0].description and "3,444" in emb[0].description  # 잔액
     assert "리버 밴달" in emb[1].description
     assert emb[1].thumbnail.url == "http://x/gun.png"      # 썸네일 유지

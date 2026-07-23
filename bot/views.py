@@ -18,7 +18,7 @@ def build_header_embed(display_name: str, result, reset_unix: int) -> discord.Em
     who = result.riot_id or display_name
     vp = VP_EMOJI or "VP"
     kc = KC_EMOJI or "KC"
-    time_line = f"<t:{reset_unix}:t> | <t:{reset_unix}:R>\n" if reset_unix else ""
+    time_line = f"<t:{reset_unix}:R> | <t:{reset_unix}:t>\n" if reset_unix else ""  # 남은시간 | 시각
     return discord.Embed(
         title=who,
         description=f"{time_line}{vp} {result.vp:,}   {kc} {result.kc:,}",
