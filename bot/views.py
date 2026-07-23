@@ -111,11 +111,10 @@ class StoreView(discord.ui.View):
             btn = discord.ui.Button(label=label, custom_id=key, style=self._style(key))
             btn.callback = self._make_cb(key)
             self.add_item(btn)
-        # 번들 버튼(동적): 1개면 "번들", 여러 개면 번들 이름으로 구분.
+        # 번들 버튼(동적): 항상 번들 이름을 라벨로 노출(개수 무관).
         for i, b in enumerate(result.bundles):
             key = f"bundle:{i}"
-            label = "번들" if len(result.bundles) == 1 else b.name
-            btn = discord.ui.Button(label=label, custom_id=key, style=self._style(key))
+            btn = discord.ui.Button(label=b.name, custom_id=key, style=self._style(key))
             btn.callback = self._make_cb(key)
             self.add_item(btn)
 

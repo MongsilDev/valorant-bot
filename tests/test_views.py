@@ -22,7 +22,7 @@ def _full_result():
 def test_store_view_buttons_for_available_sections():
     v = views.StoreView("몽실", _full_result(), owner_id=7)
     assert [c.custom_id for c in v.children] == ["daily", "night", "accessory", "bundle:0"]
-    assert [c.label for c in v.children] == ["오늘의 상점", "야시장", "장식", "번들"]
+    assert [c.label for c in v.children] == ["오늘의 상점", "야시장", "장식", "매치데이"]  # 번들은 항상 이름 라벨
     assert v.owner_id == 7  # 명령 실행자만 전환
 
 
