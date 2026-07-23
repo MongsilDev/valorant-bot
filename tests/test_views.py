@@ -105,6 +105,10 @@ def test_map_roulette_spin(monkeypatch):
     asyncio.run(v.spin(_Msg()))
     assert len(edits) == 3                       # 룰렛 프레임 2(맵 2개) + 결과 1
     assert all(e["view"] is None for e in edits[:-1])  # 연출 중 버튼 숨김
+    frame = edits[0]["embed"]
+    assert frame.title == "🎰 추첨 중"            # 연출 인지용 고정 제목
+    assert frame.description.startswith("**")     # 후보 맵 이름
+    assert frame.image.url in ("http://i/a", "http://i/s")  # 프레임에도 이미지
     final = edits[-1]
     assert final["view"] is v                    # 결과에 다시 뽑기 버튼 복원
     assert final["embed"].title.startswith("🎲 ")

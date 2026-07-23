@@ -178,9 +178,15 @@ class StoreView(discord.ui.View):
         return cb
 
 
-def map_spin_embed(name: str) -> discord.Embed:
-    # 룰렛 프레임: 무채색으로 돌아가는 느낌, 결과 공개 때 브랜드색 전환.
-    return discord.Embed(title=f"🎰 {name}", description="추첨 중", colour=0x2F3136)
+def map_spin_embed(m: dict | None = None) -> discord.Embed:
+    # 룰렛 프레임: 제목은 "추첨 중" 고정(연출 인지), 이름과 이미지가 슬롯처럼 돌아감.
+    # 무채색으로 돌아가는 느낌, 결과 공개 때 브랜드색 전환.
+    e = discord.Embed(title="🎰 추첨 중", colour=0x2F3136)
+    if m:
+        e.description = f"**{m['name']}**"
+        if m.get("icon"):
+            e.set_image(url=m["icon"])
+    return e
 
 
 def map_result_embed(m: dict) -> discord.Embed:
@@ -199,11 +205,10 @@ class MapRouletteView(discord.ui.View):
         self.message = None  # commands가 전송 후 채움
 
     async def spin(self, message):
-        # 룰렛: 이름을 몇 번 돌리다 결과 공개. 편집 간격은 rate limit 안전선(5회/5초) 내.
-        names = [m["name"] for m in self.maps]
-        for name in random.sample(names, k=min(4, len(names))):
-            await message.edit(embed=map_spin_embed(name), view=None)  # 연출 중 버튼 숨김(연타 방지)
-            await asyncio.sleep(0.8)
+        # 룰렛: 이름과 이미지를 슬롯처럼 돌리다 결과 공개. 편집 5회/5초 한도 내(4프레임+결과=5회, 0.55s 간격).
+        for m in random.sample(self.maps, k=min(4, len(self.maps))):
+            await message.edit(embed=map_spin_embed(m), view=None)  # 연출 중 버튼 숨김(연타 방지)
+            await asyncio.sleep(0.55)
         pick = random.choice(self.maps)
         await message.edit(embed=map_result_embed(pick), view=self)
 

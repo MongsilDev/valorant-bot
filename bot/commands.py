@@ -48,7 +48,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 view=views.build_text_view("맵 목록을 불러오지 못했어요. 잠시 후 다시 시도하세요."))
             return
         view = views.MapRouletteView(maps)
-        msg = await interaction.followup.send(embed=views.map_spin_embed("…"), wait=True)
+        msg = await interaction.followup.send(embed=views.map_spin_embed(), wait=True)
         view.message = msg
         await view.spin(msg)
 
