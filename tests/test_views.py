@@ -4,34 +4,27 @@ from bot import views
 from bot.session import StoreResult, StoreSkin
 
 
-def test_store_view_is_layoutview_no_embed():
+def test_store_embeds_have_riot_id_tier_and_thumbnail():
     res = StoreResult(
         skins=[StoreSkin("리버 밴달", 1775, "http://x/gun.png", tier_color=0x5A9FE2),
                StoreSkin("프라임 팬텀", 1775, "")],
         reset_unix=1000, riot_id="몽실#KR1")
-    v = views.build_store_view("몽실", res)
-    assert isinstance(v, discord.ui.LayoutView)
-    payload = str(v.to_components())
-    assert "<t:1000:R>" in payload
-    assert "몽실#KR1" in payload          # Riot ID 우선 표기
-    assert "리버 밴달" in payload
-    assert "http://x/gun.png" in payload  # 전폭 건 이미지 URL(MediaGallery)
-    assert "1,775" in payload
+    embeds = views.build_store_embeds("몽실", res)
+    assert all(isinstance(e, discord.Embed) for e in embeds)
+    assert len(embeds) == 3  # 헤더 + 스킨 2
+    assert "몽실#KR1" in embeds[0].title          # Riot ID 우선
+    assert "<t:1000:R>" in embeds[0].description
+    assert embeds[1].title == "리버 밴달"
+    assert embeds[1].description == "1,775 VP"
+    assert embeds[1].colour.value == 0x5A9FE2      # 티어 대표색
+    assert embeds[1].thumbnail.url == "http://x/gun.png"  # 가로 비율 유지 썸네일
+    assert embeds[2].thumbnail.url is None          # 아이콘 없으면 썸네일 없음
 
 
-def test_store_view_falls_back_to_display_name():
+def test_store_embeds_fall_back_to_display_name():
     res = StoreResult(skins=[], reset_unix=1, riot_id="")
-    payload = str(views.build_store_view("몽실", res).to_components())
-    assert "몽실" in payload
-
-
-def test_store_view_uses_attachment_when_icon_png():
-    res = StoreResult(
-        skins=[StoreSkin("리버 밴달", 1775, "http://x/gun.png", tier_color=0x5A9FE2, icon_png=b"PNG")],
-        reset_unix=1000, riot_id="몽실#KR1")
-    payload = str(views.build_store_view("몽실", res).to_components())
-    assert "attachment://skin_0.png" in payload  # 정사각 첨부 우선
-    assert "http://x/gun.png" not in payload
+    embeds = views.build_store_embeds("몽실", res)
+    assert "몽실" in embeds[0].title
 
 
 def test_text_view_is_layoutview():

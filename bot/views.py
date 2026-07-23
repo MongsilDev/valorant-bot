@@ -10,26 +10,24 @@ def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
     return view
 
 
-def build_store_view(display_name: str, result) -> ui.LayoutView:
-    view = ui.LayoutView(timeout=None)
+def build_store_embeds(display_name: str, result) -> list:
+    # 상점 카드는 embed로 렌더한다. embed 썸네일은 Components V2 Section Thumbnail(정사각 크롭)과
+    # 달리 이미지 가로 비율을 유지해 컴팩트한 가로 스트립으로 보인다(JETTBOT과 동일 방식).
     who = result.riot_id or display_name
-    # 헤더: 누구의 상점 + 갱신 시각(상대 타임스탬프)
-    view.add_item(ui.Container(
-        ui.TextDisplay(f"## 🛒 {who}님의 오늘 상점\n갱신 <t:{result.reset_unix}:R>"),
-        accent_colour=VALORANT_RED,
-    ))
-    # 스킨마다 자체 컨테이너 — 티어 대표색 accent + 작은 아이콘(Section Thumbnail)
-    # 정사각 패딩 PNG는 첨부(attachment://)로 참조(크롭 방지), 없으면 원본 URL 폴백.
-    for i, sk in enumerate(result.skins):
-        label = f"### {sk.name}\n**{sk.cost_vp:,}** VP"
-        thumb = None
-        if sk.icon_png:
-            thumb = ui.Thumbnail(f"attachment://skin_{i}.png")
-        elif sk.icon:
-            thumb = ui.Thumbnail(sk.icon)
-        body = ui.Section(ui.TextDisplay(label), accessory=thumb) if thumb else ui.TextDisplay(label)
-        view.add_item(ui.Container(body, accent_colour=sk.tier_color))
-    return view
+    header = discord.Embed(
+        title=f"🛒 {who}님의 오늘 상점",
+        description=f"갱신 <t:{result.reset_unix}:R>",
+        colour=VALORANT_RED,
+    )
+    embeds = [header]
+    for sk in result.skins:
+        e = discord.Embed(title=sk.name, description=f"{sk.cost_vp:,} VP")
+        if sk.tier_color is not None:
+            e.colour = sk.tier_color
+        if sk.icon:
+            e.set_thumbnail(url=sk.icon)
+        embeds.append(e)
+    return embeds
 
 
 def build_login_view(deadline_unix: int) -> ui.LayoutView:
