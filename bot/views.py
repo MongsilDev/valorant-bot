@@ -64,9 +64,9 @@ def _night_embeds(result) -> list:
 def _bundle_embeds(b) -> list:
     # 번들 하나(BundleInfo)의 요약 + 구성 아이템 카드.
     vp = vp_label()
-    desc = f"{_discount_line(vp, b.disc, b.base, b.pct)}\n{b.count}종 구성"
-    # 티어 없는 상점은 브랜드색 통일
-    out = [_card(desc, title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
+    # 티어 없는 상점은 브랜드색 통일. 구성 수는 아이템 카드가 나열되므로 별도 표기 안 함.
+    out = [_card(_discount_line(vp, b.disc, b.base, b.pct),
+                 title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
     # 구성 아이템 상세 — 헤더(1)+요약(1) 포함 embed 10개 한도라 최대 8종 표시.
     for it in b.items[:8]:
         name = f"**{it.name}**" + (f" x{it.amount}" if it.amount > 1 else "")
