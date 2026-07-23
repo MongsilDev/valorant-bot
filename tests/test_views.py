@@ -12,7 +12,7 @@ def _full_result():
         reset_unix=1000, riot_id="몽실#KR1", vp=323, kc=3444,
         card_icon="http://x/card.png",
         night_market=[NightSkin("콘벡스 오퍼레이터", 517, 875, 41, tier_color=0x8B5CF6)],
-        bundles=[BundleInfo("매치데이", 1425, 2375, 40, 3, reset_unix=3000, items=[
+        bundles=[BundleInfo("매치데이", 1425, 2375, 40, reset_unix=3000, items=[
             BundleItemView("매치데이 부적", 675, 405, pct=40, amount=2, icon="http://x/buddy.png"),
             BundleItemView("매치데이 스프레이", 325, 195, pct=40),
         ])],
@@ -30,7 +30,7 @@ def test_store_view_buttons_for_available_sections():
 def test_store_view_multiple_bundles_get_named_buttons():
     # 동시 운영 번들 2개 → 버튼도 2개, 라벨은 번들 이름으로 구분. 탭별 만료·내용 독립.
     r = _full_result()
-    r.bundles.append(BundleInfo("아콜라이트", 2930, 4180, 30, 7, reset_unix=5000,
+    r.bundles.append(BundleInfo("아콜라이트", 2930, 4180, 30, reset_unix=5000,
                                 items=[BundleItemView("아콜라이트 밴달", 1775, 1240)]))
     v = views.StoreView("몽실", r, owner_id=7)
     assert [c.custom_id for c in v.children] == ["daily", "night", "accessory", "bundle:0", "bundle:1"]
@@ -102,7 +102,8 @@ def test_map_roulette_spin(monkeypatch):
         pass
 
     monkeypatch.setattr(views.asyncio, "sleep", _nosleep)
-    asyncio.run(v.spin(_Msg()))
+    v.message = _Msg()
+    asyncio.run(v.spin())
     assert len(edits) == 3                       # 룰렛 프레임 2(맵 2개) + 결과 1
     assert all(e["view"] is None for e in edits[:-1])  # 연출 중 버튼 숨김
     frame = edits[0]["embed"]
@@ -116,7 +117,7 @@ def test_map_roulette_spin(monkeypatch):
     assert [c.label for c in v.children] == ["다시 뽑기"]
     # 재추첨: 직전 결과 맵은 후보에서 제외 — 맵 2개면 반드시 다른 맵.
     first = v.last
-    asyncio.run(v.spin(_Msg()))
+    asyncio.run(v.spin())
     assert v.last != first
 
 

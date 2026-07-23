@@ -48,9 +48,8 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 view=views.build_text_view("맵 목록을 불러오지 못했어요. 잠시 후 다시 시도하세요."))
             return
         view = views.MapRouletteView(maps)
-        msg = await interaction.followup.send(embed=views.map_spin_embed(), wait=True)
-        view.message = msg
-        await view.spin(msg)
+        view.message = await interaction.followup.send(embed=views.map_spin_embed(), wait=True)
+        await view.spin()
 
 
 async def _send_account(interaction: discord.Interaction, db):
@@ -108,7 +107,7 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
 
     btn.callback = on_logout
     who = info.riot_id or "연동됨"
-    lines = [f"## 👤 계정", f"**{who}**"]
+    lines = ["## 👤 계정", f"**{who}**"]
     if info.shard:
         lines.append(f"서버 {info.shard.upper()}")
     if updated:
