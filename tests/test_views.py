@@ -25,6 +25,15 @@ def test_store_view_falls_back_to_display_name():
     assert "몽실" in payload
 
 
+def test_store_view_uses_attachment_when_icon_png():
+    res = StoreResult(
+        skins=[StoreSkin("리버 밴달", 1775, "http://x/gun.png", tier_color=0x5A9FE2, icon_png=b"PNG")],
+        reset_unix=1000, riot_id="몽실#KR1")
+    payload = str(views.build_store_view("몽실", res).to_components())
+    assert "attachment://skin_0.png" in payload  # 정사각 첨부 우선
+    assert "http://x/gun.png" not in payload
+
+
 def test_text_view_is_layoutview():
     v = views.build_text_view("## 안내\n먼저 /계정")
     assert isinstance(v, discord.ui.LayoutView)

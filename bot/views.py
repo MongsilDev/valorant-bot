@@ -19,12 +19,15 @@ def build_store_view(display_name: str, result) -> ui.LayoutView:
         accent_colour=VALORANT_RED,
     ))
     # 스킨마다 자체 컨테이너 — 티어 대표색 accent + 작은 아이콘(Section Thumbnail)
-    for sk in result.skins:
+    # 정사각 패딩 PNG는 첨부(attachment://)로 참조(크롭 방지), 없으면 원본 URL 폴백.
+    for i, sk in enumerate(result.skins):
         label = f"### {sk.name}\n**{sk.cost_vp:,}** VP"
-        if sk.icon:
-            body = ui.Section(ui.TextDisplay(label), accessory=ui.Thumbnail(sk.icon))
-        else:
-            body = ui.TextDisplay(label)
+        thumb = None
+        if sk.icon_png:
+            thumb = ui.Thumbnail(f"attachment://skin_{i}.png")
+        elif sk.icon:
+            thumb = ui.Thumbnail(sk.icon)
+        body = ui.Section(ui.TextDisplay(label), accessory=thumb) if thumb else ui.TextDisplay(label)
         view.add_item(ui.Container(body, accent_colour=sk.tier_color))
     return view
 

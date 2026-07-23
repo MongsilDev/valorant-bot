@@ -36,8 +36,11 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await interaction.followup.send(
                 view=views.build_text_view(f"상점 조회 실패: {e}"), ephemeral=True)
             return
+        files = [discord.File(io.BytesIO(sk.icon_png), filename=f"skin_{i}.png")
+                 for i, sk in enumerate(result.skins) if sk.icon_png]
         await interaction.followup.send(
-            view=views.build_store_view(interaction.user.display_name, result))
+            view=views.build_store_view(interaction.user.display_name, result),
+            files=files)
 
 
 async def _send_account(interaction: discord.Interaction, db):
