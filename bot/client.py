@@ -1,32 +1,46 @@
+import asyncio
 import os
 
 import discord
+import httpx
 from discord import app_commands
 
 from bot import views
 from bot.commands import setup_commands
 from bot.store_db import StoreDB
+from src import store
 
-# 통화 공식 아이콘(valorant-api). VP=발로란트 포인트, KC=킹덤 크레딧
+# 통화 공식 아이콘(valorant-api). UUID는 src.store의 단일 출처를 재사용.
 _CURRENCY_ICONS = {
-    "vp": "https://media.valorant-api.com/currencies/85ad13f7-3d1b-5128-9eb2-7cd8ee0b5741/displayicon.png",
-    "kc": "https://media.valorant-api.com/currencies/85ca954a-41f2-ce94-9b45-8ca3dd39a00d/displayicon.png",
+    "vp": f"https://media.valorant-api.com/currencies/{store.VP_UUID}/displayicon.png",
+    "kc": f"https://media.valorant-api.com/currencies/{store.KC_UUID}/displayicon.png",
 }
 
 
-async def _ensure_currency_emoji(client, name: str) -> str:
-    """통화 아이콘을 애플리케이션 이모지로 등록(있으면 재사용). 마크업 반환, 실패 시 ""."""
+async def _load_currency_emojis(client) -> dict:
+    """vp/kc 통화 이모지 마크업 맵. 기존 이모지는 재사용, 없으면 생성, 실패 시 "" 폴백.
+
+    애플리케이션 이모지 목록을 한 번만 조회하고, 다운로드는 스레드로 돌려 이벤트루프 블록 방지.
+    """
     try:
-        for em in await client.fetch_application_emojis():
-            if em.name == name:
-                return str(em)
-        import httpx
-        img = httpx.get(_CURRENCY_ICONS[name], timeout=20).content
-        em = await client.create_application_emoji(name=name, image=img)
-        return str(em)
+        existing = {em.name: str(em) for em in await client.fetch_application_emojis()}
     except Exception as e:
-        print(f"[valorant-bot] {name} 이모지 준비 실패(텍스트 폴백):", e, flush=True)
-        return ""
+        print("[valorant-bot] 이모지 목록 조회 실패(텍스트 폴백):", e, flush=True)
+        existing = {}
+    out = {}
+    for name in ("vp", "kc"):
+        if name in existing:
+            out[name] = existing[name]
+            continue
+        try:
+            img = await asyncio.to_thread(
+                lambda n=name: httpx.get(_CURRENCY_ICONS[n], timeout=20).content)
+            em = await client.create_application_emoji(name=name, image=img)
+            out[name] = str(em)
+        except Exception as e:
+            print(f"[valorant-bot] {name} 이모지 준비 실패(텍스트 폴백):", e, flush=True)
+            out[name] = ""
+    return out
 
 
 def _load_env():
@@ -54,8 +68,9 @@ def run():
     @client.event
     async def on_ready():
         await db.init()
-        views.VP_EMOJI = await _ensure_currency_emoji(client, "vp")
-        views.KC_EMOJI = await _ensure_currency_emoji(client, "kc")
+        emojis = await _load_currency_emojis(client)
+        views.VP_EMOJI = emojis["vp"]
+        views.KC_EMOJI = emojis["kc"]
         if guild_id:
             g = discord.Object(id=int(guild_id))
             tree.copy_global_to(guild=g)

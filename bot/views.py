@@ -8,6 +8,28 @@ VP_EMOJI = ""
 KC_EMOJI = ""
 
 
+def vp_label() -> str:
+    # 런타임에 주입되는 VP_EMOJI를 매 호출 시 참조(없으면 텍스트 폴백).
+    return VP_EMOJI or "VP"
+
+
+def kc_label() -> str:
+    return KC_EMOJI or "KC"
+
+
+def _card(description: str, *, title: str | None = None,
+          colour: int | None = None, icon: str = "") -> discord.Embed:
+    # 상점 카드 공통 틀: 설명 + (선택)제목/색/썸네일.
+    e = discord.Embed(title=title, description=description, colour=colour)
+    if icon:
+        e.set_thumbnail(url=icon)
+    return e
+
+
+def _discount_line(cur: str, disc: int, base: int, pct: int) -> str:
+    return f"{cur} {disc:,} ~~{base:,}~~ (-{pct}%)"
+
+
 def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
     view.add_item(ui.Container(ui.TextDisplay(markdown), accent_colour=accent))
@@ -17,65 +39,50 @@ def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
 def build_header_embed(display_name: str, result, reset_unix: int) -> discord.Embed:
     # 상단 고정: 닉네임 + 잔액. 시각은 보고 있는 상점(구역)의 만료(<t:t>=시각, <t:R>=남음).
     who = result.riot_id or display_name
-    vp = VP_EMOJI or "VP"
-    kc = KC_EMOJI or "KC"
     time_line = f"<t:{reset_unix}:R> | <t:{reset_unix}:t>\n" if reset_unix else ""  # 남은시간 | 시각
     return discord.Embed(
         title=who,
-        description=f"{time_line}{vp} {result.vp:,}   {kc} {result.kc:,}",
+        description=f"{time_line}{vp_label()} {result.vp:,}   {kc_label()} {result.kc:,}",
         colour=VALORANT_RED,
     )
 
 
 def _daily_embeds(result) -> list:
-    vp = VP_EMOJI or "VP"
     out = []
     for sk in result.skins:
-        price = f"{vp} {sk.cost_vp:,}" if VP_EMOJI else f"{sk.cost_vp:,} VP"
-        e = discord.Embed(description=f"**{sk.name}**\n{price}")
-        if sk.tier_color is not None:
-            e.colour = sk.tier_color
-        if sk.icon:
-            e.set_thumbnail(url=sk.icon)
-        out.append(e)
+        price = f"{vp_label()} {sk.cost_vp:,}" if VP_EMOJI else f"{sk.cost_vp:,} VP"
+        out.append(_card(f"**{sk.name}**\n{price}", colour=sk.tier_color, icon=sk.icon))
     return out
 
 
 def _night_embeds(result) -> list:
-    vp = VP_EMOJI or "VP"
-    out = []
-    for n in result.night_market:
-        e = discord.Embed(
-            description=f"**{n.name}**\n{vp} {n.disc:,} ~~{n.base:,}~~ (-{n.pct}%)")
-        if n.tier_color is not None:
-            e.colour = n.tier_color   # 야시장도 스킨이라 티어 대표색 적용
-        if n.icon:
-            e.set_thumbnail(url=n.icon)
-        out.append(e)
-    return out
+    vp = vp_label()  # 야시장도 스킨이라 티어 대표색 적용
+    return [_card(f"**{n.name}**\n{_discount_line(vp, n.disc, n.base, n.pct)}",
+                  colour=n.tier_color, icon=n.icon) for n in result.night_market]
 
 
 def _bundle_embeds(result) -> list:
     b = result.bundle
-    vp = VP_EMOJI or "VP"
-    e = discord.Embed(
-        title=f"번들 {b.name}",
-        description=f"{vp} {b.disc:,} ~~{b.base:,}~~ (-{b.pct}%)\n{b.count}종 구성",
-        colour=VALORANT_RED)  # 티어 없는 상점은 브랜드색 통일
-    if b.icon:
-        e.set_thumbnail(url=b.icon)
-    return [e]
+    desc = f"{_discount_line(vp_label(), b.disc, b.base, b.pct)}\n{b.count}종 구성"
+    # 티어 없는 상점은 브랜드색 통일
+    return [_card(desc, title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
 
 
 def _accessory_embeds(result) -> list:
-    kc = KC_EMOJI or "KC"
-    out = []
-    for a in result.accessory:
-        e = discord.Embed(description=f"**{a.name}**\n{kc} {a.kc:,}", colour=KC_GOLD)
-        if a.icon:
-            e.set_thumbnail(url=a.icon)
-        out.append(e)
-    return out
+    kc = kc_label()
+    return [_card(f"**{a.name}**\n{kc} {a.kc:,}", colour=KC_GOLD, icon=a.icon)
+            for a in result.accessory]
+
+
+# 상점 구역 정의(표 주도): (key, 라벨, result의 아이템 속성, result의 만료 속성, embed 빌더, 항상 노출).
+# daily는 아이템이 비어도 항상 버튼 노출, 나머지는 해당 아이템이 있을 때만 추가.
+_SECTIONS = [
+    ("daily",     "오늘의 상점", "skins",        "reset_unix",      _daily_embeds,     True),
+    ("night",     "야시장",      "night_market", "night_reset",     _night_embeds,     False),
+    ("accessory", "장식",        "accessory",    "accessory_reset", _accessory_embeds, False),
+    ("bundle",    "번들",        "bundle",       "bundle_reset",    _bundle_embeds,    False),
+]
+_SECTION_BY_KEY = {s[0]: s for s in _SECTIONS}
 
 
 class StoreView(discord.ui.View):
@@ -88,33 +95,24 @@ class StoreView(discord.ui.View):
         self.owner_id = owner_id  # 명령 실행자만 전환 가능
         self.section = "daily"
         self.message = None  # commands가 전송 후 채움 → on_timeout에서 버튼 비활성화용
-        sections = [("오늘의 상점", "daily")]
-        if result.night_market:
-            sections.append(("야시장", "night"))
-        if result.accessory:
-            sections.append(("장식", "accessory"))
-        if result.bundle:
-            sections.append(("번들", "bundle"))
-        for label, sec in sections:
-            btn = discord.ui.Button(
-                label=label, custom_id=sec,
-                style=discord.ButtonStyle.primary if sec == "daily" else discord.ButtonStyle.secondary)
-            btn.callback = self._make_cb(sec)
+        for key, label, items_attr, _reset_attr, _builder, always in _SECTIONS:
+            if not (always or getattr(result, items_attr)):
+                continue
+            btn = discord.ui.Button(label=label, custom_id=key, style=self._style(key))
+            btn.callback = self._make_cb(key)
             self.add_item(btn)
 
+    def _style(self, key: str) -> discord.ButtonStyle:
+        return (discord.ButtonStyle.primary if key == self.section
+                else discord.ButtonStyle.secondary)
+
     def _reset_for(self, sec: str) -> int:
-        return {"night": self.result.night_reset, "bundle": self.result.bundle_reset,
-                "accessory": self.result.accessory_reset}.get(sec, self.result.reset_unix)
+        return getattr(self.result, _SECTION_BY_KEY[sec][3])
 
     def embeds(self) -> list:
         header = build_header_embed(self.display_name, self.result, self._reset_for(self.section))
-        if self.section == "night":
-            return [header] + _night_embeds(self.result)
-        if self.section == "bundle":
-            return [header] + _bundle_embeds(self.result)
-        if self.section == "accessory":
-            return [header] + _accessory_embeds(self.result)
-        return [header] + _daily_embeds(self.result)
+        builder = _SECTION_BY_KEY[self.section][4]
+        return [header, *builder(self.result)]
 
     async def on_timeout(self):
         # 10분 무동작 만료 시 버튼을 비활성화해 '상호작용 실패' 대신 회색 버튼으로 보이게.
@@ -138,8 +136,7 @@ class StoreView(discord.ui.View):
         async def cb(interaction: discord.Interaction):
             self.section = sec
             for item in self.children:
-                item.style = (discord.ButtonStyle.primary if item.custom_id == sec
-                              else discord.ButtonStyle.secondary)
+                item.style = self._style(item.custom_id)
             await interaction.response.edit_message(embeds=self.embeds(), view=self)
         return cb
 

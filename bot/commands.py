@@ -49,26 +49,31 @@ async def _send_account(interaction: discord.Interaction, db):
     await interaction.response.send_message(view=view, ephemeral=True)
 
 
-def _account_logged_out_view(db) -> discord.ui.LayoutView:
+def _account_view(text: str, btn: discord.ui.Button) -> discord.ui.LayoutView:
+    # 계정 카드 공통 틀: 안내 텍스트 + 액션 버튼 하나.
     view = discord.ui.LayoutView(timeout=180)
-    btn = discord.ui.Button(label="로그인", emoji="🔑", style=discord.ButtonStyle.primary)
-
-    async def on_login(interaction: discord.Interaction):
-        await _do_login(interaction, db)
-
-    btn.callback = on_login
     view.add_item(discord.ui.Container(
-        discord.ui.TextDisplay(
-            "## 👤 계정\n상태: **미연동**\n\n로그인하면 `/상점`으로 오늘 상점을 조회할 수 있어요.\n"
-            "⚠️ 비공식 툴입니다. 본인 계정만 사용하고 자기 책임하에 이용하세요."),
+        discord.ui.TextDisplay(text),
         discord.ui.ActionRow(btn),
         accent_colour=views.VALORANT_RED,
     ))
     return view
 
 
+def _account_logged_out_view(db) -> discord.ui.LayoutView:
+    btn = discord.ui.Button(label="로그인", emoji="🔑", style=discord.ButtonStyle.primary)
+
+    async def on_login(interaction: discord.Interaction):
+        await _do_login(interaction, db)
+
+    btn.callback = on_login
+    return _account_view(
+        "## 👤 계정\n상태: **미연동**\n\n로그인하면 `/상점`으로 오늘 상점을 조회할 수 있어요.\n"
+        "⚠️ 비공식 툴입니다. 본인 계정만 사용하고 자기 책임하에 이용하세요.",
+        btn)
+
+
 def _account_logged_in_view(db, updated: str) -> discord.ui.LayoutView:
-    view = discord.ui.LayoutView(timeout=180)
     btn = discord.ui.Button(label="로그아웃", emoji="🚪", style=discord.ButtonStyle.danger)
 
     async def on_logout(interaction: discord.Interaction):
@@ -77,12 +82,7 @@ def _account_logged_in_view(db, updated: str) -> discord.ui.LayoutView:
             view=views.build_text_view("로그아웃됐어요. `/계정`으로 다시 로그인할 수 있어요."))
 
     btn.callback = on_logout
-    view.add_item(discord.ui.Container(
-        discord.ui.TextDisplay(f"## 👤 계정\n상태: **연동됨** ({updated} 연동)"),
-        discord.ui.ActionRow(btn),
-        accent_colour=views.VALORANT_RED,
-    ))
-    return view
+    return _account_view(f"## 👤 계정\n상태: **연동됨** ({updated} 연동)", btn)
 
 
 async def _do_login(interaction: discord.Interaction, db):
