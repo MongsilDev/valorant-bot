@@ -90,10 +90,10 @@ class StoreView(discord.ui.View):
         sections = [("오늘의 상점", "daily")]
         if result.night_market:
             sections.append(("야시장", "night"))
-        if result.bundle:
-            sections.append(("번들", "bundle"))
         if result.accessory:
             sections.append(("장식", "accessory"))
+        if result.bundle:
+            sections.append(("번들", "bundle"))
         for label, sec in sections:
             btn = discord.ui.Button(
                 label=label, custom_id=sec,
