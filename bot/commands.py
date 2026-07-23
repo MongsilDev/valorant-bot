@@ -99,9 +99,11 @@ async def _do_login(interaction: discord.Interaction, db):
         await asyncio.sleep(2)
         try:
             token = await session.poll_login(sess, info["sdk_sid"])
-        except Exception:
-            token = None
-            break
+        except RuntimeError:
+            break  # QR 세션 만료/무효 = 진짜 종료
+        except Exception as e:
+            print("[valorant-bot] 폴링 일시 오류(재시도):", e, flush=True)
+            continue  # 일시 네트워크 오류는 다음 틱에 재시도(만료로 오인 금지)
         if token:
             break
 
