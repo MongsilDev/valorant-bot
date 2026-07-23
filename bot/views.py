@@ -18,9 +18,10 @@ def build_store_embeds(display_name: str, result) -> list:
     who = result.riot_id or display_name
     vp = VP_EMOJI or "VP"  # 공식 VP 아이콘(이모지) 있으면 대체, 없으면 텍스트
     r = result.reset_unix  # 09:00 정각으로 맞춤. <t:t>=초기화 시각, <t:R>=남은시간(실시간)
+    # 닉네임 + 타임스탬프만 (제목/라벨 없음)
     header = discord.Embed(
-        title="오늘의 상점",
-        description=f"**{who}**\n<t:{r}:t> | <t:{r}:R>",
+        title=who,
+        description=f"<t:{r}:t> | <t:{r}:R>",
         colour=VALORANT_RED,
     )
     embeds = [header]
