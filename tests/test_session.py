@@ -44,6 +44,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         tier_color = staticmethod(lambda s, uuid: 0x112233 if uuid == "U1" else None)
 
     monkeypatch.setattr(session, "valapi", _VA())
+    monkeypatch.setattr(session.time, "time", lambda: 1000.0)
 
     res = asyncio.run(session.fetch_store("SSID"))
     assert [sk.name for sk in res.skins] == ["스킨-U1", "스킨-U2"]
@@ -52,7 +53,8 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert res.skins[0].tier_color == 0x112233
     assert res.skins[1].tier_color is None
     assert res.riot_id == "몽실#KR1"
-    assert res.remaining == 3600
+    assert res.reset_unix == 4620  # (1000+3600)=4600 → 분 올림 → 4620
+    assert res.reset_unix % 60 == 0
 
 
 def test_fetch_store_reauth_fail_raises(monkeypatch):

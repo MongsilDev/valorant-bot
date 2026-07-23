@@ -1,6 +1,7 @@
 import asyncio
 import concurrent.futures as cf
 import io
+import time
 from dataclasses import dataclass
 
 from src.http import new_session
@@ -27,7 +28,7 @@ class StoreSkin:
 @dataclass
 class StoreResult:
     skins: list
-    remaining: int  # 갱신까지 남은 초
+    reset_unix: int  # 초기화 시각(unix) = 조회시각 + API remaining (원시값 그대로)
     riot_id: str = ""
 
 
@@ -81,7 +82,9 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
                                    tier_color=color))
     except Exception as e:
         raise StoreError(str(e))
-    return StoreResult(skins=skins, remaining=remaining, riot_id=riot_id)
+    # API가 23:59:59 UTC(=08:59:59 KST)로 remaining을 줌 → 분 올림해 09:00:00 정각에 맞춤.
+    reset_unix = ((int(time.time()) + remaining + 59) // 60) * 60
+    return StoreResult(skins=skins, reset_unix=reset_unix, riot_id=riot_id)
 
 
 async def fetch_store(ssid: str) -> StoreResult:

@@ -17,10 +17,10 @@ def build_store_embeds(display_name: str, result) -> list:
     # 달리 이미지 가로 비율을 유지해 컴팩트한 가로 스트립으로 보인다(JETTBOT과 동일 방식).
     who = result.riot_id or display_name
     vp = VP_EMOJI or "VP"  # 공식 VP 아이콘(이모지) 있으면 대체, 없으면 텍스트
-    hours = max(1, (result.remaining + 60) // 3600)  # 분 안 보이게 시간 단위(+1분 보정)
+    r = result.reset_unix  # 09:00 정각으로 맞춤. <t:t>=초기화 시각, <t:R>=남은시간(실시간)
     header = discord.Embed(
         title="오늘의 상점",
-        description=f"**{who}**\n{hours}시간 후",
+        description=f"**{who}**\n<t:{r}:t> | <t:{r}:R>",
         colour=VALORANT_RED,
     )
     embeds = [header]
