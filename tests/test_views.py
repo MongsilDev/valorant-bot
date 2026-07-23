@@ -50,6 +50,7 @@ def test_store_view_switch_sections_and_per_store_time():
     a = v.embeds()
     assert "<t:4000:t>" in a[0].description                # 장식 만료
     assert "이동 배치 실시 스프레이" in a[1].description
+    assert a[1].colour.value == views.KC_GOLD             # 장식=KC 금색(통화 힌트)
 
 
 def test_store_view_only_daily_when_others_absent():

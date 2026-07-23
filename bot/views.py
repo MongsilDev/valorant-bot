@@ -2,6 +2,7 @@ import discord
 from discord import ui
 
 VALORANT_RED = 0xFF4655
+KC_GOLD = 0xE6C34C  # 장식은 킹덤 크레딧(KC=금색 통화)으로 사므로 금색으로 통화 힌트
 # 시작 시 client가 VP/KC 애플리케이션 이모지 마크업(`<:vp:id>`)을 채운다. 없으면 텍스트 폴백.
 VP_EMOJI = ""
 KC_EMOJI = ""
@@ -70,7 +71,7 @@ def _accessory_embeds(result) -> list:
     kc = KC_EMOJI or "KC"
     out = []
     for a in result.accessory:
-        e = discord.Embed(description=f"**{a.name}**\n{kc} {a.kc:,}", colour=VALORANT_RED)
+        e = discord.Embed(description=f"**{a.name}**\n{kc} {a.kc:,}", colour=KC_GOLD)
         if a.icon:
             e.set_thumbnail(url=a.icon)
         out.append(e)
