@@ -114,6 +114,10 @@ def test_map_roulette_spin(monkeypatch):
     assert final["embed"].title.startswith("🎲 ")
     assert final["embed"].image.url in ("http://i/a", "http://i/s")  # 와이드 배너
     assert [c.label for c in v.children] == ["다시 뽑기"]
+    # 재추첨: 직전 결과 맵은 후보에서 제외 — 맵 2개면 반드시 다른 맵.
+    first = v.last
+    asyncio.run(v.spin(_Msg()))
+    assert v.last != first
 
 
 def test_text_view_is_layoutview():

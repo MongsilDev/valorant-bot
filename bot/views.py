@@ -202,14 +202,18 @@ class MapRouletteView(discord.ui.View):
     def __init__(self, maps: list):
         super().__init__(timeout=600)
         self.maps = maps
+        self.last = None     # 직전 결과 맵 이름 — 재추첨 시 제외
         self.message = None  # commands가 전송 후 채움
 
     async def spin(self, message):
         # 룰렛: 이름과 이미지를 슬롯처럼 돌리다 결과 공개. 편집 5회/5초 한도 내(4프레임+결과=5회, 0.55s 간격).
-        for m in random.sample(self.maps, k=min(4, len(self.maps))):
+        # 재추첨이면 직전 결과는 후보에서 제외(연속 중복 방지).
+        pool = [m for m in self.maps if m["name"] != self.last] or self.maps
+        for m in random.sample(pool, k=min(4, len(pool))):
             await message.edit(embed=map_spin_embed(m), view=None)  # 연출 중 버튼 숨김(연타 방지)
             await asyncio.sleep(0.55)
-        pick = random.choice(self.maps)
+        pick = random.choice(pool)
+        self.last = pick["name"]
         await message.edit(embed=map_result_embed(pick), view=self)
 
     async def on_timeout(self):
