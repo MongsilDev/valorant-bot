@@ -89,6 +89,34 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert len({res.reset_unix, res.night_reset, b.reset_unix, res.accessory_reset}) == 4
 
 
+def test_fetch_account_summary(monkeypatch):
+    # /계정 요약: Riot ID + 서버 + 프로필 카드.
+    monkeypatch.setattr(session, "new_session", lambda: object())
+
+    class _RA:
+        def reauth(self, s, ssid):
+            from src.models import TokenSet
+            return TokenSet(access_token="AT")
+        fetch_userinfo = staticmethod(
+            lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
+        fetch_entitlements = staticmethod(lambda s, a: "ENT")
+        fetch_shard = staticmethod(lambda s, a: "kr")
+
+    class _ST:
+        fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "C1")
+
+    class _VA:
+        client_version = staticmethod(lambda s: "1.0")
+        resolve_item = staticmethod(lambda s, t, i: ("카드", "cicon"))
+        CARD_TYPE_ID = "T-card"
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+    monkeypatch.setattr(session, "store", _ST())
+    monkeypatch.setattr(session, "valapi", _VA())
+    a = asyncio.run(session.fetch_account("SSID"))
+    assert a.riot_id == "몽실#KR1" and a.shard == "kr" and a.card_icon == "cicon"
+
+
 def test_fetch_store_reauth_fail_raises(monkeypatch):
     monkeypatch.setattr(session, "new_session", lambda: object())
 

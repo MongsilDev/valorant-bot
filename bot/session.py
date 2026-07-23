@@ -79,6 +79,13 @@ class StoreResult:
     accessory_reset: int = 0                           # 장식 만료(unix)
 
 
+@dataclass
+class AccountInfo:
+    riot_id: str = ""    # 게임네임#태그
+    shard: str = ""      # 서버(kr/ap/na/eu)
+    card_icon: str = ""  # 장착 플레이어 카드 아이콘
+
+
 def render_qr_png(url: str) -> bytes:
     import qrcode
     buf = io.BytesIO()
@@ -217,6 +224,37 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
 
 async def fetch_store(ssid: str) -> StoreResult:
     return await asyncio.to_thread(_fetch_store_sync, ssid)
+
+
+def _fetch_account_sync(ssid: str) -> AccountInfo:
+    """계정 요약: Riot ID + 서버 + 프로필 카드(카드는 best-effort)."""
+    s = new_session()
+    try:
+        access = riot_auth.reauth(s, ssid).access_token
+    except Exception as e:
+        raise SessionExpired(str(e))
+    try:
+        info = riot_auth.fetch_userinfo(s, access)
+        acct = info.get("acct") or {}
+        gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
+        riot_id = f"{gn}#{tl}" if gn and tl else ""
+        shard = riot_auth.fetch_shard(s, access)
+    except Exception as e:
+        raise StoreError(str(e))
+
+    def _card():
+        ent = riot_auth.fetch_entitlements(s, access)
+        ver = valapi.client_version(s)
+        t = TokenSet(access_token=access, entitlements_token=ent)
+        cid = store.fetch_player_card_id(s, t, info["sub"], shard, ver)
+        return valapi.resolve_item(s, valapi.CARD_TYPE_ID, cid)[1] if cid else ""
+
+    return AccountInfo(riot_id=riot_id, shard=shard,
+                       card_icon=_safe("프로필", _card, ""))
+
+
+async def fetch_account(ssid: str) -> AccountInfo:
+    return await asyncio.to_thread(_fetch_account_sync, ssid)
 
 
 def _fetch_maps_sync() -> list:

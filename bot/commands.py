@@ -10,7 +10,7 @@ from bot import session, views
 
 def setup_commands(tree: app_commands.CommandTree, db):
 
-    @tree.command(name="계정", description="Riot 계정 연동 관리 (로그인/로그아웃)")
+    @tree.command(name="계정", description="Riot 계정 연동 관리")
     async def account(interaction: discord.Interaction):
         await _send_account(interaction, db)
 
@@ -55,38 +55,50 @@ def setup_commands(tree: app_commands.CommandTree, db):
 
 async def _send_account(interaction: discord.Interaction, db):
     uid = interaction.user.id
-    if await db.exists(uid):
-        view = _account_logged_in_view(db, await db.updated_at(uid))
-    else:
-        view = _account_logged_out_view(db)
-    await interaction.response.send_message(view=view, ephemeral=True)
+    if not await db.exists(uid):
+        await interaction.response.send_message(view=_account_logged_out_view(db), ephemeral=True)
+        return
+    # 연동 계정 요약(Riot ID·서버·프로필)은 재인증이 필요해 defer 후 조회.
+    await interaction.response.defer(ephemeral=True)
+    ssid = await db.load_ssid(uid)
+    try:
+        info = await session.fetch_account(ssid)
+    except session.SessionExpired:
+        await interaction.followup.send(view=_account_logged_out_view(db, expired=True),
+                                        ephemeral=True)
+        return
+    except session.StoreError:
+        info = session.AccountInfo()  # 일시 오류면 요약 없이 기본 연동 화면
+    view = _account_logged_in_view(db, await db.updated_at(uid), info)
+    await interaction.followup.send(view=view, ephemeral=True)
 
 
-def _account_view(text: str, btn: discord.ui.Button) -> discord.ui.LayoutView:
-    # 계정 카드 공통 틀: 안내 텍스트 + 액션 버튼 하나.
+def _account_view(body, btn: discord.ui.Button) -> discord.ui.LayoutView:
+    # 계정 카드 공통 틀: 본문 컴포넌트 + 액션 버튼 하나.
     view = discord.ui.LayoutView(timeout=180)
     view.add_item(discord.ui.Container(
-        discord.ui.TextDisplay(text),
+        body,
         discord.ui.ActionRow(btn),
         accent_colour=views.VALORANT_RED,
     ))
     return view
 
 
-def _account_logged_out_view(db) -> discord.ui.LayoutView:
+def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView:
     btn = discord.ui.Button(label="로그인", emoji="🔑", style=discord.ButtonStyle.primary)
 
     async def on_login(interaction: discord.Interaction):
         await _do_login(interaction, db)
 
     btn.callback = on_login
-    return _account_view(
-        "## 👤 계정\n상태: **미연동**\n\n로그인하면 `/상점`으로 오늘 상점을 조회할 수 있어요.\n"
-        "⚠️ 비공식 툴입니다. 본인 계정만 사용하고 자기 책임하에 이용하세요.",
-        btn)
+    status = ("상태: **세션 만료**\n다시 로그인하세요." if expired
+              else "상태: **미연동**\n\n로그인하면 `/상점`으로 오늘 상점을 조회할 수 있어요.")
+    return _account_view(discord.ui.TextDisplay(
+        f"## 👤 계정\n{status}\n"
+        "⚠️ 비공식 툴입니다. 본인 계정만 사용하고 자기 책임하에 이용하세요."), btn)
 
 
-def _account_logged_in_view(db, updated: str) -> discord.ui.LayoutView:
+def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
     btn = discord.ui.Button(label="로그아웃", emoji="🚪", style=discord.ButtonStyle.danger)
 
     async def on_logout(interaction: discord.Interaction):
@@ -95,7 +107,17 @@ def _account_logged_in_view(db, updated: str) -> discord.ui.LayoutView:
             view=views.build_text_view("로그아웃됐어요. `/계정`으로 다시 로그인할 수 있어요."))
 
     btn.callback = on_logout
-    return _account_view(f"## 👤 계정\n상태: **연동됨** ({updated} 연동)", btn)
+    who = info.riot_id or "연동됨"
+    lines = [f"## 👤 계정", f"**{who}**"]
+    if info.shard:
+        lines.append(f"서버 {info.shard.upper()}")
+    if updated:
+        lines.append(f"연동일 {updated}")
+    body = discord.ui.TextDisplay("\n".join(lines))
+    if info.card_icon:
+        # 프로필 카드는 정사각이라 Section Thumbnail 크롭 무해.
+        body = discord.ui.Section(body, accessory=discord.ui.Thumbnail(media=info.card_icon))
+    return _account_view(body, btn)
 
 
 async def _do_login(interaction: discord.Interaction, db):
