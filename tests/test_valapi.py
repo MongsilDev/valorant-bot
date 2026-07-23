@@ -1,5 +1,6 @@
 import json
-from src.valapi import parse_skinlevel
+from src.valapi import parse_skinlevel, _cache_path
+from src import valapi
 from src.models import SkinMeta
 
 
@@ -10,3 +11,38 @@ def test_parse_skinlevel():
     assert meta.name == "Reaver Vandal"
     assert meta.uuid == "e5b3f6d0-0000-0000-0000-000000000000"
     assert meta.icon.endswith("displayicon.png")
+
+
+def test_cache_path_is_language_scoped():
+    p_ko = _cache_path("ABC", "ko-KR")
+    p_en = _cache_path("ABC", "en-US")
+    assert p_ko != p_en
+    assert p_ko.endswith("skin_ko-KR_ABC.json")
+
+
+class _FakeResp:
+    def __init__(self, payload):
+        self._p = payload
+
+    def json(self):
+        return self._p
+
+
+class _FakeSession:
+    def __init__(self, payload):
+        self._p = payload
+        self.last_params = None
+
+    def get(self, url, params=None):
+        self.last_params = params
+        return _FakeResp(self._p)
+
+
+def test_resolve_passes_language_and_caches(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    payload = {"data": {"uuid": "U1", "displayName": "리버 밴달", "displayIcon": "http://x/i.png"}}
+    sess = _FakeSession(payload)
+    meta = valapi.resolve(sess, "U1", lang="ko-KR")
+    assert meta.name == "리버 밴달"
+    assert sess.last_params == {"language": "ko-KR"}
+    assert (tmp_path / "skin_ko-KR_U1.json").exists()
