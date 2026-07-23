@@ -17,8 +17,9 @@ def test_store_embeds_have_riot_id_tier_and_thumbnail():
     assert "오늘의 상점" in embeds[0].description
     assert "<t:1000:R>" in embeds[0].description
     assert "합계" not in embeds[0].description       # 합계 제거
-    assert embeds[1].title == "리버 밴달"
-    assert embeds[1].description == "1,775 VP"      # VP 이모지 없으면 텍스트 폴백
+    assert embeds[1].title is None                 # title 없이 description만(컴팩트)
+    assert "리버 밴달" in embeds[1].description
+    assert "1,775 VP" in embeds[1].description      # VP 이모지 없으면 텍스트 폴백
     assert embeds[1].colour.value == 0x5A9FE2      # 티어는 색 바로만
     assert embeds[1].thumbnail.url == "http://x/gun.png"  # 가로 비율 유지 썸네일
     assert embeds[2].thumbnail.url is None          # 아이콘 없으면 썸네일 없음

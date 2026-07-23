@@ -19,13 +19,15 @@ def build_store_embeds(display_name: str, result) -> list:
     vp = VP_EMOJI or "VP"  # 공식 VP 아이콘(이모지) 있으면 대체, 없으면 텍스트
     header = discord.Embed(
         title=who,                                   # 닉네임을 제목으로(강조)
-        description=f"오늘의 상점 · 갱신 <t:{result.reset_unix}:R>",
+        description=f"오늘의 상점\n갱신 <t:{result.reset_unix}:R>",
         colour=VALORANT_RED,
     )
     embeds = [header]
     for sk in result.skins:
         price = f"{vp} {sk.cost_vp:,}" if VP_EMOJI else f"{sk.cost_vp:,} VP"
-        e = discord.Embed(title=sk.name, description=price)
+        # title 대신 description에 이름+가격을 넣어야 폰트가 작아지고(컴팩트) 높이가 줄며
+        # 썸네일이 세로 중앙에 온다(JETTBOT과 동일 구조).
+        e = discord.Embed(description=f"**{sk.name}**\n{price}")
         if sk.tier_color is not None:
             e.colour = sk.tier_color  # 등급은 좌측 색 바로만 표기
         if sk.icon:
@@ -37,7 +39,7 @@ def build_store_embeds(display_name: str, result) -> list:
 def build_login_view(deadline_unix: int) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
     view.add_item(ui.Container(
-        ui.TextDisplay("## 🔑 로그인\nRiot Mobile 앱으로 아래 QR을 스캔·승인하세요."),
+        ui.TextDisplay("## 🔑 로그인\nRiot Mobile 앱으로 아래 QR을 스캔한 뒤 승인하세요."),
         ui.MediaGallery(discord.MediaGalleryItem(media="attachment://qr.png")),
         ui.TextDisplay(f"⏳ <t:{deadline_unix}:R> 만료 전 승인"),
         accent_colour=VALORANT_RED,
