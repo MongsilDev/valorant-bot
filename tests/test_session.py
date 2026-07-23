@@ -35,7 +35,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         parse_night_market = staticmethod(
             lambda raw: ([NightOffer(skin_uuid="N1", base=875, disc=517, pct=41)], 7200))
         parse_bundles = staticmethod(
-            lambda raw: [BundleData(data_asset_id="B1", base=2375, disc=1425, pct=40, count=3, remaining=10800,
+            lambda raw: [BundleData(data_asset_id="B1", base=2375, disc=1425, pct=40, remaining=10800,
                                     items=[BundleItem(type_id="T1", item_id="BI1", amount=2, base=675, disc=405)])])
         parse_accessory = staticmethod(
             lambda raw: ([AccessoryItem(type_id="T1", item_id="A1", kc=4000)], 14400))
@@ -75,7 +75,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     # 번들 / 장식
     assert len(res.bundles) == 1
     b = res.bundles[0]
-    assert b.name == "매치데이" and b.count == 3
+    assert b.name == "매치데이"
     # 번들 구성 상세 — resolve_item으로 이름·아이콘 해석 + 수량/개별가 유지
     assert len(b.items) == 1
     assert b.items[0].name == "스프레이" and b.items[0].icon == "aicon"
@@ -91,7 +91,11 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
 
 def test_fetch_account_summary(monkeypatch):
     # /계정 요약: Riot ID + 서버 + 프로필 카드.
-    monkeypatch.setattr(session, "new_session", lambda: object())
+    class _S:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(session, "new_session", lambda: _S())
 
     class _RA:
         def reauth(self, s, ssid):

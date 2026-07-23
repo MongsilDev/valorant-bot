@@ -26,7 +26,7 @@ def test_parse_bundles_handles_null_totals():
     assert len(bs) == 1  # 단수 Bundle 폴백
     b = bs[0]
     assert b.base == 0 and b.disc == 0 and b.pct == 0
-    assert b.count == 0 and b.remaining == 0
+    assert b.remaining == 0
     assert b.items == []
 
 
@@ -52,7 +52,7 @@ def test_parse_bundles_normal_with_items():
     bs = parse_bundles(data)
     assert len(bs) == 1  # Bundles 복수형 우선(단수와 중복 집계 안 함)
     b = bs[0]
-    assert b.base == 2375 and b.disc == 1425 and b.pct == 40 and b.count == 3
+    assert b.base == 2375 and b.disc == 1425 and b.pct == 40
     assert len(b.items) == 2  # 이상 항목 제외
     assert b.items[0].item_id == "I1" and b.items[0].amount == 2
     assert b.items[0].base == 675 and b.items[0].disc == 405

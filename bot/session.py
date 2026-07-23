@@ -51,7 +51,6 @@ class BundleInfo:
     disc: int
     base: int
     pct: int
-    count: int
     icon: str = ""
     items: list = field(default_factory=list)  # BundleItemView (구성 상세)
     reset_unix: int = 0  # 번들별 만료(unix) — 동시 운영 번들마다 다를 수 있음
@@ -114,12 +113,39 @@ def _safe(label: str, fn, default):
         return default
 
 
-def _fetch_store_sync(ssid: str) -> StoreResult:
-    s = new_session()
+def _reset_ts(rem: int) -> int:
+    """남은초 → 만료 unix. API가 …:59:59로 주므로 분 올림해 정각으로."""
+    return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
+
+
+def _reauth_access(s, ssid: str) -> str:
+    """ssid 재인증 → access token. 실패는 곧 재로그인 필요."""
     try:
-        access = riot_auth.reauth(s, ssid).access_token
+        return riot_auth.reauth(s, ssid).access_token
     except Exception as e:
         raise SessionExpired(str(e))
+
+
+def _riot_id(info: dict) -> str:
+    acct = info.get("acct") or {}
+    gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
+    return f"{gn}#{tl}" if gn and tl else ""
+
+
+def _card_icon(s, t: TokenSet, puuid: str, shard: str, ver: str) -> str:
+    """장착 플레이어 카드(프로필 사진) 아이콘. resolve_item의 meta 파일캐시 재사용."""
+    cid = store.fetch_player_card_id(s, t, puuid, shard, ver)
+    if not cid:
+        return ""
+    return valapi.resolve_item(s, valapi.CARD_TYPE_ID, cid)[1]
+
+
+_MAX_BUNDLE_ITEMS = 8  # views 번들 카드 표시 상한과 일치 — 초과분은 렌더 안 되므로 해석 생략
+
+
+def _fetch_store_sync(ssid: str) -> StoreResult:
+    s = new_session()
+    access = _reauth_access(s, ssid)
 
     # 인증 3종 병렬(userinfo/entitlements/client_version).
     try:
@@ -132,7 +158,6 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
                 info = f_info.result()
                 ent = f_ent.result()
                 puuid = info["sub"]
-                acct = info.get("acct") or {}
             except KeyError as e:
                 raise SessionExpired(f"인증 응답 필드 없음(만료 추정): {e}")
             # client_version은 서드파티(valorant-api) 조회 — 실패는 ssid 만료와 무관(StoreError).
@@ -142,8 +167,7 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
     except Exception as e:
         raise StoreError(str(e))
 
-    gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
-    riot_id = f"{gn}#{tl}" if gn and tl else ""
+    riot_id = _riot_id(info)
     t = TokenSet(access_token=access, entitlements_token=ent)
 
     # 핵심: 오늘의 상점(daily). 여기 실패는 표시할 게 없으므로 전체 실패.
@@ -179,11 +203,10 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
             items = [BundleItemView(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
                                     base=x.base, disc=x.disc, pct=x.pct,
                                     amount=x.amount, icon=nm[1])
-                     for x in b.items]
-            # reset_unix에는 일단 남은초(remaining)를 담고, 아래에서 일괄 _reset 변환.
+                     for x in b.items[:_MAX_BUNDLE_ITEMS]]
             out.append(BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
-                                  count=b.count, icon=bicon, items=items,
-                                  reset_unix=b.remaining))
+                                  icon=bicon, items=items,
+                                  reset_unix=_reset_ts(b.remaining)))
         return out
 
     def _accessory():
@@ -193,33 +216,26 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
                  for x in acc_items]
         return items, rem
 
-    def _wallet():
-        w = store.fetch_wallet(s, t, puuid, shard, ver)
-        return w["vp"], w["kc"]
+    # 지갑·프로필은 파싱(raw)과 무관한 독립 호출 → 병렬로 던져두고 파싱 뒤 회수.
+    with cf.ThreadPoolExecutor(max_workers=2) as ex:
+        f_wallet = ex.submit(_call, store.fetch_wallet, t, puuid, shard, ver)
+        f_profile = ex.submit(_call, _card_icon, t, puuid, shard, ver)
 
-    def _profile():
-        # 장착 플레이어 카드(프로필 사진). 아이콘은 resolve_item의 meta 파일캐시 재사용.
-        card_id = store.fetch_player_card_id(s, t, puuid, shard, ver)
-        if not card_id:
-            return ""
-        return valapi.resolve_item(s, valapi.CARD_TYPE_ID, card_id)[1]
+        night, night_rem = _safe("야시장", _night, ([], 0))
+        bundles = _safe("번들", _bundles, [])
+        accessory, acc_rem = _safe("장식", _accessory, ([], 0))
 
-    night, night_rem = _safe("야시장", _night, ([], 0))
-    bundles = _safe("번들", _bundles, [])
-    accessory, acc_rem = _safe("장식", _accessory, ([], 0))
-    vp, kc = _safe("지갑", _wallet, (0, 0))
-    card_icon = _safe("프로필", _profile, "")
+        def _wallet():
+            w = f_wallet.result()
+            return w["vp"], w["kc"]
+        vp, kc = _safe("지갑", _wallet, (0, 0))
+        card_icon = _safe("프로필", f_profile.result, "")
 
-    # 상점마다 만료시간이 다름 → 각각 분 올림해 정각으로 맞춤(API가 …:59:59로 주므로).
-    def _reset(rem):
-        return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
-    for bi in bundles:
-        bi.reset_unix = _reset(bi.reset_unix)  # 남은초 → 만료 시각(번들별)
-    return StoreResult(skins=skins, reset_unix=_reset(remaining), riot_id=riot_id,
+    return StoreResult(skins=skins, reset_unix=_reset_ts(remaining), riot_id=riot_id,
                        night_market=night, bundles=bundles, accessory=accessory,
                        vp=vp, kc=kc, card_icon=card_icon,
-                       night_reset=_reset(night_rem),
-                       accessory_reset=_reset(acc_rem))
+                       night_reset=_reset_ts(night_rem),
+                       accessory_reset=_reset_ts(acc_rem))
 
 
 async def fetch_store(ssid: str) -> StoreResult:
@@ -230,27 +246,24 @@ def _fetch_account_sync(ssid: str) -> AccountInfo:
     """계정 요약: Riot ID + 서버 + 프로필 카드(카드는 best-effort)."""
     s = new_session()
     try:
-        access = riot_auth.reauth(s, ssid).access_token
-    except Exception as e:
-        raise SessionExpired(str(e))
-    try:
-        info = riot_auth.fetch_userinfo(s, access)
-        acct = info.get("acct") or {}
-        gn, tl = acct.get("game_name") or "", acct.get("tag_line") or ""
-        riot_id = f"{gn}#{tl}" if gn and tl else ""
-        shard = riot_auth.fetch_shard(s, access)
-    except Exception as e:
-        raise StoreError(str(e))
-
-    def _card():
-        ent = riot_auth.fetch_entitlements(s, access)
-        ver = valapi.client_version(s)
+        access = _reauth_access(s, ssid)
+        try:
+            # 상점 조회와 동일한 인증 3종 병렬 패턴. shard는 로컬 JWT 디코드라 네트워크 없음.
+            with cf.ThreadPoolExecutor(max_workers=3) as ex:
+                f_info = ex.submit(_call, riot_auth.fetch_userinfo, access)
+                f_ent = ex.submit(_call, riot_auth.fetch_entitlements, access)
+                f_ver = ex.submit(_call, valapi.client_version)
+                shard = riot_auth.fetch_shard(s, access)
+                info = f_info.result()
+                ent = f_ent.result()
+                ver = f_ver.result()
+        except Exception as e:
+            raise StoreError(str(e))
         t = TokenSet(access_token=access, entitlements_token=ent)
-        cid = store.fetch_player_card_id(s, t, info["sub"], shard, ver)
-        return valapi.resolve_item(s, valapi.CARD_TYPE_ID, cid)[1] if cid else ""
-
-    return AccountInfo(riot_id=riot_id, shard=shard,
-                       card_icon=_safe("프로필", _card, ""))
+        card = _safe("프로필", lambda: _card_icon(s, t, info["sub"], shard, ver), "")
+        return AccountInfo(riot_id=_riot_id(info), shard=shard, card_icon=card)
+    finally:
+        s.close()
 
 
 async def fetch_account(ssid: str) -> AccountInfo:

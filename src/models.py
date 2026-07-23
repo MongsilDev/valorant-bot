@@ -33,9 +33,8 @@ class BundleData(BaseModel):
     base: int        # 총 원가(VP)
     disc: int        # 총 할인가(VP)
     pct: int         # 할인율(%)
-    count: int       # 구성 아이템 수
     remaining: int   # 만료까지 남은 초
-    items: list[BundleItem] = []  # 구성 아이템 상세
+    items: list[BundleItem] = []  # 구성 아이템 상세 (개수는 len(items))
 
 
 class AccessoryItem(BaseModel):

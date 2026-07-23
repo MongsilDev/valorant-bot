@@ -75,7 +75,6 @@ def _parse_one_bundle(b: dict) -> BundleData | None:
         base=int((b.get("TotalBaseCost") or {}).get(VP_UUID, 0)),
         disc=int((b.get("TotalDiscountedCost") or {}).get(VP_UUID, 0)),
         pct=int((b.get("TotalDiscountPercent") or 0) * 100),
-        count=len(b.get("Items") or []),
         remaining=b.get("DurationRemainingInSeconds") or 0,
         items=items,
     )
@@ -102,31 +101,30 @@ def parse_accessory(data: dict):
     return out, ac.get("AccessoryStoreRemainingDurationInSeconds", 0)
 
 
-def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
-                         client_version: str) -> str:
-    """장착 플레이어 카드 UUID (발로란트 프로필 사진). 없으면 ""."""
-    headers = {
+def _pd_headers(tokens: TokenSet, client_version: str) -> dict:
+    """pd.{shard} 엔드포인트 공용 인증 헤더."""
+    return {
         "Authorization": f"Bearer {tokens.access_token}",
         "X-Riot-Entitlements-JWT": tokens.entitlements_token,
         "X-Riot-ClientPlatform": _PLATFORM,
         "X-Riot-ClientVersion": client_version,
     }
+
+
+def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
+                         client_version: str) -> str:
+    """장착 플레이어 카드 UUID (발로란트 프로필 사진). 없으면 ""."""
     r = session.get(
         f"https://pd.{shard}.a.pvp.net/personalization/v2/players/{puuid}/playerloadout",
-        headers=headers)
+        headers=_pd_headers(tokens, client_version))
     r.raise_for_status()
     return (r.json().get("Identity") or {}).get("PlayerCardID") or ""
 
 
 def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:
     """지갑 잔액: VP / KC."""
-    headers = {
-        "Authorization": f"Bearer {tokens.access_token}",
-        "X-Riot-Entitlements-JWT": tokens.entitlements_token,
-        "X-Riot-ClientPlatform": _PLATFORM,
-        "X-Riot-ClientVersion": client_version,
-    }
-    r = session.get(f"https://pd.{shard}.a.pvp.net/store/v1/wallet/{puuid}", headers=headers)
+    r = session.get(f"https://pd.{shard}.a.pvp.net/store/v1/wallet/{puuid}",
+                    headers=_pd_headers(tokens, client_version))
     r.raise_for_status()
     bal = r.json().get("Balances", {})
     return {"vp": bal.get(VP_UUID, 0), "kc": bal.get(KC_UUID, 0)}
@@ -134,12 +132,7 @@ def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_versi
 
 def fetch_storefront(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:
     url = f"https://pd.{shard}.a.pvp.net/store/v2/storefront/{puuid}"
-    headers = {
-        "Authorization": f"Bearer {tokens.access_token}",
-        "X-Riot-Entitlements-JWT": tokens.entitlements_token,
-        "X-Riot-ClientPlatform": _PLATFORM,
-        "X-Riot-ClientVersion": client_version,
-    }
+    headers = _pd_headers(tokens, client_version)
     r = session.get(url, headers=headers)
     if r.status_code == 404:  # v2 미지원 shard → v3 POST 폴백
         url3 = f"https://pd.{shard}.a.pvp.net/store/v3/storefront/{puuid}"
