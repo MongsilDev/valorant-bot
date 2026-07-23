@@ -1,16 +1,39 @@
 import json
 import os
+import tempfile
+import threading
 import time
 
 from src.models import SkinMeta
 
 _CACHE_DIR = ".cache"
 DEFAULT_LANG = "ko-KR"
+# /상점은 유저마다 별도 스레드(asyncio.to_thread)에서 돌고 모든 유저가 같은 로테이션(=같은 캐시파일)을
+# 조회하므로, 캐시 쓰기는 반드시 원자적이어야 한다(동시 truncate+write → 파일 손상 → 이후 전원 크래시).
+_CACHE_LOCK = threading.Lock()
+
+
+def _atomic_write_json(path: str, obj) -> None:
+    """임시파일에 쓴 뒤 os.replace로 원자 교체 — 읽는 쪽은 항상 완전한 파일만 본다."""
+    d = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(obj, f)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def parse_skinlevel(data: dict) -> SkinMeta:
     d = data["data"]
-    return SkinMeta(uuid=d["uuid"], name=d["displayName"], icon=d.get("displayIcon") or "")
+    # displayName이 null이면 SkinMeta(name:str) 검증 실패 → uuid 앞8자리 폴백(데일리 전체 실패 방지).
+    return SkinMeta(uuid=d["uuid"], name=d.get("displayName") or d["uuid"][:8],
+                    icon=d.get("displayIcon") or "")
 
 
 _VERSION_CACHE = {"v": None, "t": 0.0}
@@ -45,7 +68,7 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
     data = r.json()
     if not isinstance(data.get("data"), dict):
         return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
-    json.dump(data, open(cpath, "w"))  # 성공만 캐시
+    _atomic_write_json(cpath, data)  # 성공만 캐시(원자적)
     return parse_skinlevel(data)
 
 
@@ -61,12 +84,15 @@ _ITEM_ENDPOINTS = {
 
 
 def _va_meta(session, path: str, uuid: str, lang: str):
-    """(이름, 아이콘 URL) 또는 None."""
+    """(이름, 아이콘 URL) 또는 None. displayName이 없으면 미스로 취급(None 이름 캐시 방지)."""
     r = session.get(f"https://valorant-api.com/v1/{path}/{uuid}", params={"language": lang})
     if r.status_code == 200:
         d = r.json()["data"]
+        name = d.get("displayName")
+        if not name:
+            return None
         icon = d.get("displayIcon") or d.get("largeArt") or d.get("smallArt") or ""
-        return d.get("displayName"), icon
+        return name, icon
     return None
 
 
@@ -78,7 +104,7 @@ def _cached_meta(session, uuid: str, lang: str, resolver):
         d = json.load(open(cp))
         return d["name"], d["icon"]
     name, icon = resolver()
-    json.dump({"name": name, "icon": icon}, open(cp, "w"))
+    _atomic_write_json(cp, {"name": name, "icon": icon})
     return name, icon
 
 
@@ -113,8 +139,13 @@ def build_tier_index(session) -> dict:
     meta = {}
     for t in tiers:
         name = (t.get("displayName") or t["devName"]).replace(" 에디션", "")
-        meta[t["uuid"]] = {"c": int(t["highlightColor"][:6], 16), "n": name,
-                           "i": t.get("displayIcon") or ""}
+        # highlightColor는 "5a9fe233"(RGBA hex) 형태 → 앞 6자리(RGB). 빈값/비hex여도 크래시 금지.
+        hc = (t.get("highlightColor") or "")[:6]
+        try:
+            color = int(hc, 16)
+        except ValueError:
+            color = 0
+        meta[t["uuid"]] = {"c": color, "n": name, "i": t.get("displayIcon") or ""}
     skins = session.get("https://valorant-api.com/v1/weapons/skins").json()["data"]
     index = {}
     for s in skins:
@@ -131,14 +162,20 @@ _TIER_MEMO = None
 
 def _tier_index(session) -> dict:
     global _TIER_MEMO
-    if _TIER_MEMO is None:
+    if _TIER_MEMO is not None:
+        return _TIER_MEMO
+    # 동시 /상점 시 이중 빌드(4회 중복 네트워크)·동시 파일쓰기 방지 — 락 안에서 double-check.
+    with _CACHE_LOCK:
+        if _TIER_MEMO is not None:
+            return _TIER_MEMO
         os.makedirs(_CACHE_DIR, exist_ok=True)
         p = os.path.join(_CACHE_DIR, "tier_index_v2.json")
         if os.path.exists(p):
-            _TIER_MEMO = json.load(open(p))
+            memo = json.load(open(p))
         else:
-            _TIER_MEMO = build_tier_index(session)
-            json.dump(_TIER_MEMO, open(p, "w"))
+            memo = build_tier_index(session)
+            _atomic_write_json(p, memo)
+        _TIER_MEMO = memo
     return _TIER_MEMO
 
 
