@@ -4,4 +4,5 @@ pydantic>=2.7
 aiosqlite>=0.20
 cryptography>=42
 discord.py>=2.6
+sentry-sdk>=2.5
 pytest>=8.0

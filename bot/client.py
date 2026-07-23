@@ -3,12 +3,29 @@ import os
 
 import discord
 import httpx
+import sentry_sdk
 from discord import app_commands
 
 from bot import views
 from bot.commands import setup_commands
 from bot.store_db import StoreDB
 from src import store
+
+# 장애 추적(Sentry). DSN이 비면 transport 없이 no-op — 로컬/미설정 무해.
+# discord.py가 client.run()에서 로깅을 세팅하므로 LoggingIntegration이 미처리 명령/이벤트
+# 예외(ERROR)를 자동 수집한다. 일시적 네트워크 예외는 재시도되므로 노이즈로 보내지 않는다.
+_NOISE_EXC_NAMES = (
+    "TimeoutException", "ConnectTimeout", "ReadTimeout", "PoolTimeout",
+    "ConnectError", "ReadError", "RemoteProtocolError",
+    "ConnectionClosed", "ConnectionResetError", "GatewayNotFound",
+)
+
+
+def _sentry_before_send(event, hint):
+    exc_info = hint.get("exc_info")
+    if exc_info and getattr(exc_info[0], "__name__", "") in _NOISE_EXC_NAMES:
+        return None
+    return event
 
 # 통화 공식 아이콘(valorant-api). UUID는 src.store의 단일 출처를 재사용.
 _CURRENCY_ICONS = {
@@ -55,6 +72,12 @@ def _load_env():
 
 def run():
     _load_env()
+    sentry_sdk.init(
+        dsn=os.environ.get("SENTRY_DSN", ""),
+        traces_sample_rate=0.1,
+        environment="production",
+        before_send=_sentry_before_send,
+    )
     token = os.environ["DISCORD_TOKEN"]
     key = os.environ["FERNET_KEY"]
     guild_id = os.environ.get("GUILD_ID")
