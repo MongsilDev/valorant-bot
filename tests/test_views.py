@@ -39,7 +39,7 @@ def test_store_view_multiple_bundles_get_named_buttons():
     e = v.embeds()
     assert "<t:5000:t>" in e[0].description        # 두 번째 번들 만료
     assert e[1].title == "번들 아콜라이트"
-    assert "아콜라이트 밴달" in e[2].description
+    assert e[2].author.name == "아콜라이트 밴달"
 
 
 def test_store_view_daily_default_header_balance_and_skins():
@@ -67,16 +67,17 @@ def test_store_view_switch_sections_and_per_store_time():
     b = v.embeds()
     assert "<t:3000:t>" in b[0].description                # 번들 만료
     assert b[1].title.startswith("번들")
-    # 구성 아이템 상세 카드 — 수량·개별 할인가·썸네일
+    # 구성 아이템 상세 카드 — 압축형(author 아이콘+이름, 가격 줄), 수량·개별 할인가
     assert len(b) == 4                                     # 헤더+요약+아이템2
-    assert "매치데이 부적" in b[2].description and "x2" in b[2].description
+    assert b[2].author.name == "매치데이 부적 x2"
     assert "405" in b[2].description and "675" in b[2].description
-    assert b[2].thumbnail.url == "http://x/buddy.png"
-    assert "매치데이 스프레이" in b[3].description and "x1" not in b[3].description
+    assert b[2].author.icon_url == "http://x/buddy.png"
+    assert b[3].author.name == "매치데이 스프레이"          # x1은 수량 표기 생략
     v.section = "accessory"
     a = v.embeds()
     assert "<t:4000:t>" in a[0].description                # 장식 만료
-    assert "이동 배치 실시 스프레이" in a[1].description
+    assert a[1].author.name == "이동 배치 실시 스프레이"     # 압축 카드(author)
+    assert "4,000" in a[1].description
     assert a[1].colour.value == views.KC_GOLD             # 장식=KC 금색(통화 힌트)
 
 

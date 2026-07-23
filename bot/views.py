@@ -26,6 +26,14 @@ def _card(description: str, *, title: str | None = None,
     return e
 
 
+def _compact_card(name: str, icon: str, desc: str, colour: int | None = None) -> discord.Embed:
+    # 정사각 아이콘 아이템용 압축 카드: author(작은 원형 아이콘+이름) + 가격 한 줄.
+    # 정사각을 우측 썸네일로 두면 이미지가 카드 높이를 지배(실측 108px→78px 절감).
+    e = discord.Embed(description=desc, colour=colour)
+    e.set_author(name=name, icon_url=icon or None)
+    return e
+
+
 def _discount_line(cur: str, disc: int, base: int, pct: int) -> str:
     return f"{cur} {disc:,} ~~{base:,}~~ (-{pct}%)"
 
@@ -72,18 +80,18 @@ def _bundle_embeds(b) -> list:
                  title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
     # 구성 아이템 상세 — 헤더(1)+요약(1) 포함 embed 10개 한도라 최대 8종 표시.
     for it in b.items[:8]:
-        name = f"**{it.name}**" + (f" x{it.amount}" if it.amount > 1 else "")
+        name = it.name + (f" x{it.amount}" if it.amount > 1 else "")  # x2는 묶음 가격
         if it.disc and it.disc < it.base:
             price = f"{vp} {it.disc:,} ~~{it.base:,}~~"
         else:
             price = f"{vp} {it.base:,}"
-        out.append(_card(f"{name}\n{price}", colour=VALORANT_RED, icon=it.icon))
+        out.append(_compact_card(name, it.icon, price, colour=VALORANT_RED))
     return out
 
 
 def _accessory_embeds(result) -> list:
     kc = kc_label()
-    return [_card(f"**{a.name}**\n{kc} {a.kc:,}", colour=KC_GOLD, icon=a.icon)
+    return [_compact_card(a.name, a.icon, f"{kc} {a.kc:,}", colour=KC_GOLD)
             for a in result.accessory]
 
 
