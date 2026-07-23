@@ -36,12 +36,12 @@ def test_store_view_switch_sections():
     v.section = "night"
     emb = v.embeds()
     assert emb[0].title == "몽실#KR1"                      # 헤더 항상 고정
-    assert emb[1].title == "야시장"
+    assert "콘벡스 오퍼레이터" in emb[1].description         # 야시장 스킨 per-item
     assert "517" in emb[1].description and "875" in emb[1].description and "41%" in emb[1].description
     v.section = "bundle"
     assert v.embeds()[1].title.startswith("번들")
     v.section = "accessory"
-    assert v.embeds()[1].title == "장식"
+    assert "이동 배치 실시 스프레이" in v.embeds()[1].description
 
 
 def test_store_view_only_daily_when_others_absent():

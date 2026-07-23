@@ -55,43 +55,47 @@ _ITEM_ENDPOINTS = {
 }
 
 
-def _va_name(session, path: str, uuid: str, lang: str) -> str | None:
+def _va_meta(session, path: str, uuid: str, lang: str):
+    """(이름, 아이콘 URL) 또는 None."""
     r = session.get(f"https://valorant-api.com/v1/{path}/{uuid}", params={"language": lang})
     if r.status_code == 200:
-        return r.json()["data"].get("displayName")
+        d = r.json()["data"]
+        icon = d.get("displayIcon") or d.get("largeArt") or d.get("smallArt") or ""
+        return d.get("displayName"), icon
     return None
 
 
-def _cached_name(session, uuid: str, lang: str, resolver) -> str:
-    # 이름은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지)
+def _cached_meta(session, uuid: str, lang: str, resolver):
+    # 이름·아이콘은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지)
     os.makedirs(_CACHE_DIR, exist_ok=True)
-    cp = os.path.join(_CACHE_DIR, f"name_{lang}_{uuid}.json")
+    cp = os.path.join(_CACHE_DIR, f"meta_{lang}_{uuid}.json")
     if os.path.exists(cp):
-        return json.load(open(cp))["name"]
-    name = resolver()
-    json.dump({"name": name}, open(cp, "w"))
-    return name
+        d = json.load(open(cp))
+        return d["name"], d["icon"]
+    name, icon = resolver()
+    json.dump({"name": name, "icon": icon}, open(cp, "w"))
+    return name, icon
 
 
-def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG) -> str:
-    """장식/번들 아이템 이름 해석. 실패 시 UUID 앞 8자리."""
+def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
+    """장식/번들 아이템 → (이름, 아이콘). 실패 시 (UUID앞8, "")."""
     def _resolve():
         ep = _ITEM_ENDPOINTS.get(type_id)
         if not ep:
-            return item_id[:8]
+            return item_id[:8], ""
         paths = [ep, ep + "/levels"] if ep == "buddies" else [ep]  # 부적은 level 엔드포인트일 수 있음
         for path in paths:
-            name = _va_name(session, path, item_id, lang)
-            if name:
-                return name
-        return item_id[:8]
-    return _cached_name(session, item_id, lang, _resolve)
+            m = _va_meta(session, path, item_id, lang)
+            if m:
+                return m
+        return item_id[:8], ""
+    return _cached_meta(session, item_id, lang, _resolve)
 
 
-def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG) -> str:
-    """번들 이름 해석."""
-    return _cached_name(session, data_asset_id, lang,
-                        lambda: _va_name(session, "bundles", data_asset_id, lang) or "번들")
+def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG):
+    """번들 → (이름, 아이콘)."""
+    return _cached_meta(session, data_asset_id, lang,
+                        lambda: _va_meta(session, "bundles", data_asset_id, lang) or ("번들", ""))
 
 
 # ---- 컨텐츠 티어 (스킨 레벨 UUID → 대표색/이름/아이콘) ----

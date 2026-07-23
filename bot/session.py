@@ -31,6 +31,7 @@ class NightSkin:
     disc: int
     base: int
     pct: int
+    icon: str = ""
 
 
 @dataclass
@@ -40,12 +41,14 @@ class BundleInfo:
     base: int
     pct: int
     count: int
+    icon: str = ""
 
 
 @dataclass
 class Accessory:
     name: str
     kc: int
+    icon: str = ""
 
 
 @dataclass
@@ -112,16 +115,20 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         night = []
         for x in (store.parse_night_market(raw) or []):
             nm = valapi.resolve(s, x["skin_uuid"], lang="ko-KR")
-            night.append(NightSkin(name=nm.name, disc=x["disc"], base=x["base"], pct=x["pct"]))
+            night.append(NightSkin(name=nm.name, disc=x["disc"], base=x["base"],
+                                   pct=x["pct"], icon=nm.icon))
         # 번들(FeaturedBundle)
         bundle = None
         b = store.parse_bundle(raw)
         if b:
-            bundle = BundleInfo(name=valapi.resolve_bundle(s, b["data_asset_id"]),
-                                disc=b["disc"], base=b["base"], pct=b["pct"], count=b["count"])
+            bname, bicon = valapi.resolve_bundle(s, b["data_asset_id"])
+            bundle = BundleInfo(name=bname, disc=b["disc"], base=b["base"], pct=b["pct"],
+                                count=b["count"], icon=bicon)
         # 장식(AccessoryStore) — 킹덤크레딧
-        accessory = [Accessory(name=valapi.resolve_item(s, x["type_id"], x["item_id"]), kc=x["kc"])
-                     for x in store.parse_accessory(raw)]
+        accessory = []
+        for x in store.parse_accessory(raw):
+            aname, aicon = valapi.resolve_item(s, x["type_id"], x["item_id"])
+            accessory.append(Accessory(name=aname, kc=x["kc"], icon=aicon))
         # 지갑 잔액
         wallet = store.fetch_wallet(s, t, puuid, shard, ver)
     except Exception as e:

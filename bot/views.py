@@ -40,25 +40,40 @@ def _daily_embeds(result) -> list:
     return out
 
 
-def _night_embed(result) -> discord.Embed:
+def _night_embeds(result) -> list:
     vp = VP_EMOJI or "VP"
-    lines = [f"**{n.name}** {vp} {n.disc:,} ~~{n.base:,}~~ (-{n.pct}%)" for n in result.night_market]
-    return discord.Embed(title="야시장", description="\n".join(lines), colour=0x8B5CF6)
+    out = []
+    for n in result.night_market:
+        e = discord.Embed(
+            description=f"**{n.name}**\n{vp} {n.disc:,} ~~{n.base:,}~~ (-{n.pct}%)",
+            colour=0x8B5CF6)
+        if n.icon:
+            e.set_thumbnail(url=n.icon)
+        out.append(e)
+    return out
 
 
-def _bundle_embed(result) -> discord.Embed:
+def _bundle_embeds(result) -> list:
     b = result.bundle
     vp = VP_EMOJI or "VP"
-    return discord.Embed(
+    e = discord.Embed(
         title=f"번들 {b.name}",
         description=f"{vp} {b.disc:,} ~~{b.base:,}~~ (-{b.pct}%)\n{b.count}종 구성",
         colour=0xF59E0B)
+    if b.icon:
+        e.set_thumbnail(url=b.icon)
+    return [e]
 
 
-def _accessory_embed(result) -> discord.Embed:
+def _accessory_embeds(result) -> list:
     kc = KC_EMOJI or "KC"
-    lines = [f"**{a.name}** {kc} {a.kc:,}" for a in result.accessory]
-    return discord.Embed(title="장식", description="\n".join(lines), colour=0x14B8A6)
+    out = []
+    for a in result.accessory:
+        e = discord.Embed(description=f"**{a.name}**\n{kc} {a.kc:,}", colour=0x14B8A6)
+        if a.icon:
+            e.set_thumbnail(url=a.icon)
+        out.append(e)
+    return out
 
 
 class StoreView(discord.ui.View):
@@ -85,15 +100,13 @@ class StoreView(discord.ui.View):
 
     def embeds(self) -> list:
         header = build_header_embed(self.display_name, self.result)
-        if self.section == "daily":
-            return [header] + _daily_embeds(self.result)
         if self.section == "night":
-            return [header, _night_embed(self.result)]
+            return [header] + _night_embeds(self.result)
         if self.section == "bundle":
-            return [header, _bundle_embed(self.result)]
+            return [header] + _bundle_embeds(self.result)
         if self.section == "accessory":
-            return [header, _accessory_embed(self.result)]
-        return [header]
+            return [header] + _accessory_embeds(self.result)
+        return [header] + _daily_embeds(self.result)
 
     def _make_cb(self, sec: str):
         async def cb(interaction: discord.Interaction):
