@@ -67,6 +67,7 @@ def _parse_one_bundle(b: dict) -> BundleData | None:
             amount=ref.get("Amount") or 1,
             base=int(it.get("BasePrice") or 0),
             disc=int(it.get("DiscountedPrice") or 0),
+            pct=int((it.get("DiscountPercent") or 0) * 100),
         ))
     # 필드가 JSON null로 올 수 있음(레거시 단수 Bundle) → `or` 로 None·부재 모두 방어.
     return BundleData(

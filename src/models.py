@@ -25,6 +25,7 @@ class BundleItem(BaseModel):
     amount: int      # 수량
     base: int        # 개별 원가(VP)
     disc: int        # 개별 할인가(VP)
+    pct: int = 0     # 개별 할인율(%)
 
 
 class BundleData(BaseModel):

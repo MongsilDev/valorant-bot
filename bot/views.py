@@ -82,7 +82,7 @@ def _bundle_embeds(b) -> list:
     for it in b.items[:8]:
         name = it.name + (f" x{it.amount}" if it.amount > 1 else "")  # x2는 묶음 가격
         if it.disc and it.disc < it.base:
-            price = f"{vp} {it.disc:,} ~~{it.base:,}~~"
+            price = _discount_line(vp, it.disc, it.base, it.pct)  # 야시장·요약과 동일 포맷
         else:
             price = f"{vp} {it.base:,}"
         out.append(_compact_card(name, it.icon, price, colour=VALORANT_RED))

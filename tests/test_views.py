@@ -13,8 +13,8 @@ def _full_result():
         card_icon="http://x/card.png",
         night_market=[NightSkin("콘벡스 오퍼레이터", 517, 875, 41, tier_color=0x8B5CF6)],
         bundles=[BundleInfo("매치데이", 1425, 2375, 40, 3, reset_unix=3000, items=[
-            BundleItemView("매치데이 부적", 675, 405, amount=2, icon="http://x/buddy.png"),
-            BundleItemView("매치데이 스프레이", 325, 195),
+            BundleItemView("매치데이 부적", 675, 405, pct=40, amount=2, icon="http://x/buddy.png"),
+            BundleItemView("매치데이 스프레이", 325, 195, pct=40),
         ])],
         accessory=[Accessory("이동 배치 실시 스프레이", 4000)],
         night_reset=2000, accessory_reset=4000)
@@ -71,6 +71,7 @@ def test_store_view_switch_sections_and_per_store_time():
     assert len(b) == 4                                     # 헤더+요약+아이템2
     assert b[2].author.name == "매치데이 부적 x2"
     assert "405" in b[2].description and "675" in b[2].description
+    assert "(-40%)" in b[2].description  # 개별 할인율 표기
     assert b[2].author.icon_url == "http://x/buddy.png"
     assert b[3].author.name == "매치데이 스프레이"          # x1은 수량 표기 생략
     v.section = "accessory"

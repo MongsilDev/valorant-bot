@@ -56,6 +56,7 @@ def test_parse_bundles_normal_with_items():
     assert len(b.items) == 2  # 이상 항목 제외
     assert b.items[0].item_id == "I1" and b.items[0].amount == 2
     assert b.items[0].base == 675 and b.items[0].disc == 405
+    assert b.items[0].pct == 40  # 개별 할인율
     assert b.items[1].type_id == "T-spray"
 
 

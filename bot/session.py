@@ -40,6 +40,7 @@ class BundleItemView:
     name: str
     base: int         # 개별 원가(VP)
     disc: int         # 개별 할인가(VP)
+    pct: int = 0      # 개별 할인율(%)
     amount: int = 1
     icon: str = ""
 
@@ -169,7 +170,8 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
         for b in store.parse_bundles(raw):
             bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
             items = [BundleItemView(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
-                                    base=x.base, disc=x.disc, amount=x.amount, icon=nm[1])
+                                    base=x.base, disc=x.disc, pct=x.pct,
+                                    amount=x.amount, icon=nm[1])
                      for x in b.items]
             # reset_unix에는 일단 남은초(remaining)를 담고, 아래에서 일괄 _reset 변환.
             out.append(BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
