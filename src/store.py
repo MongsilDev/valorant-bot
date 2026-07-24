@@ -48,7 +48,7 @@ def parse_bundles(data: dict) -> list[BundleData]:
     if not fb:
         return []
     raw_bundles = fb.get("Bundles") or ([fb["Bundle"]] if fb.get("Bundle") else [])
-    return [b for b in (_parse_one_bundle(rb) for rb in raw_bundles if rb) if b]
+    return [p for rb in raw_bundles if rb and (p := _parse_one_bundle(rb))]
 
 
 def _parse_one_bundle(b: dict) -> BundleData | None:

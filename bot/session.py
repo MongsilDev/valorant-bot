@@ -243,10 +243,8 @@ def _fetch_store_with(s, ssid: str) -> StoreResult:
         bundles = _safe("번들", _bundles, [])
         accessory, acc_rem = _safe("장식", _accessory, ([], 0))
 
-        def _wallet():
-            w = f_wallet.result()
-            return w["vp"], w["kc"]
-        vp, kc = _safe("지갑", _wallet, (0, 0))
+        w = _safe("지갑", f_wallet.result, {"vp": 0, "kc": 0})
+        vp, kc = w["vp"], w["kc"]
         card_icon = _safe("프로필", f_profile.result, "")
 
     return StoreResult(skins=skins, reset_unix=_reset_ts(remaining), riot_id=riot_id,
@@ -298,6 +296,9 @@ async def fetch_account(ssid: str) -> AccountInfo:
 
 
 def _fetch_maps_sync() -> list:
+    cached = valapi.cached_maps()
+    if cached is not None:
+        return cached  # 캐시 히트면 세션 생성 없이 즉시
     s = new_session()
     try:
         return valapi.standard_maps(s)
