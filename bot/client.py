@@ -83,6 +83,7 @@ def run():
     guild_id = os.environ.get("GUILD_ID")
 
     intents = discord.Intents.default()
+    intents.members = True  # /팀추첨: 음성채널 멤버 목록·역할 조회(Server Members Intent 필요)
     client = discord.Client(intents=intents)
     tree = app_commands.CommandTree(client)
     db = StoreDB("data/accounts.db", key)
