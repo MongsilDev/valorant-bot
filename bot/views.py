@@ -370,6 +370,9 @@ class TeamDraftView(_RouletteView):
     @discord.ui.button(label="통화방 이동", emoji="🔀", style=discord.ButtonStyle.success)
     async def move(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
+        # 버튼 클릭 메시지(정규 Message)로 재앵커 — followup(웹훅) 앵커는 15분 만료라
+        # 이동만 하고 방치되면 on_timeout 편집이 실패한다(reroll의 _respin과 동일 이유).
+        self.message = interaction.message
         atk = discord.utils.get(self.guild.voice_channels, name=teams.VC_ATTACK)
         dfn = discord.utils.get(self.guild.voice_channels, name=teams.VC_DEFENSE)
         if not atk or not dfn:
@@ -390,7 +393,8 @@ class TeamDraftView(_RouletteView):
                    if isinstance(r, Exception)]
         if failed:
             await interaction.followup.send(
-                "이동 실패(음성방을 나갔거나 권한 문제): " + ", ".join(failed), ephemeral=True)
+                "이동 실패(음성방을 나갔거나 권한 문제): " + ", ".join(failed), ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none())  # 표시이름의 멘션 주입 차단
         else:
             await interaction.followup.send("공격팀과 수비팀 통화방으로 이동했어요.", ephemeral=True)
 
@@ -400,10 +404,11 @@ class TeamPickView(discord.ui.View):
 
     def __init__(self, members: list):
         super().__init__(timeout=_VIEW_TIMEOUT)
+        members = members[:SELECT_MAX]  # 제외 UI가 다룰 수 있는 범위로 한정(상류 가드와 일치)
         self.members = {m.id: m for m in members}
         self.excluded = set()
         opts = [discord.SelectOption(label=m.display_name[:100], value=str(m.id))
-                for m in members[:SELECT_MAX]]
+                for m in members]
         self.sel = discord.ui.Select(
             placeholder="제외할 사람 선택(여러 명 가능)",
             min_values=0, max_values=len(opts), options=opts)
@@ -428,8 +433,19 @@ class TeamPickView(discord.ui.View):
         players, meta, missing = resolve_roster(pool)
         if missing:
             await interaction.response.send_message(
-                missing_tier_message(missing), ephemeral=True)
+                missing_tier_message(missing), ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none())
             return
-        await interaction.response.edit_message(content="✅ 팀 배정을 시작했어요.", view=None)
-        message = await interaction.channel.send(embed=team_spin_embed())
-        await launch_draft(message, players, meta, interaction.guild)
+        # 버튼 콜백 예외는 명령의 @tree.error가 못 잡으므로 직접 알린다. 공개 메시지를 먼저
+        # 보내 실패 시 '시작됨' 허위 표시를 피하고, 예외는 재전파해 View.on_error가 로깅한다.
+        try:
+            message = await interaction.channel.send(embed=team_spin_embed())
+            await interaction.response.edit_message(content="✅ 팀 배정을 시작했어요.", view=None)
+            await launch_draft(message, players, meta, interaction.guild)
+        except Exception:
+            notice = "배정을 시작하지 못했어요. 잠시 후 다시 시도하세요."
+            if interaction.response.is_done():
+                await interaction.followup.send(notice, ephemeral=True)
+            else:
+                await interaction.response.send_message(notice, ephemeral=True)
+            raise
