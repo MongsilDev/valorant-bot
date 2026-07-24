@@ -1,22 +1,34 @@
 # valorant-bot
 
-VALORANT 오늘의 상점을 Discord에서 조회하는 봇. Riot 계정을 QR로 연동하면 `/상점`으로 오늘의 스킨·야시장·번들·장식과 잔액(VP/KC)을 바로 확인한다. 소규모 지인 서버용(다인).
+VALORANT 오늘의 상점을 Discord에서 조회하는 봇. Riot 계정을 QR로 연동해 쓰는 비공식 툴이므로 본인 계정만 자기 책임하에 사용해야 한다.
 
-## 주요 기능
+## 기능
 
-- `/계정` — Riot Mobile QR로 계정 연동/해제(본인만, 비공개 응답)
-- `/상점` — 오늘의 상점·야시장·번들·장식을 버튼으로 전환 조회, 상단에 잔액(VP/KC) 고정
-- 아이템 티어별 대표색, 상점별 남은시간·초기화 시각 표시
-- 스킨·아이템 이름/아이콘, 티어 정보는 valorant-api.com 메타데이터로 해석(파일 캐시)
+- `/계정`: Riot Mobile 앱 QR 스캔으로 계정 연동과 해제. 응답은 본인에게만 보인다
+- `/상점`: 오늘의 상점, 야시장, 번들, 장식을 버튼으로 전환 조회. 상단에 VP와 KC 잔액, 초기화까지 남은 시간 고정
+- `/맵추첨`: 맵 랜덤 추첨, 다시 뽑기 버튼
+- `/팀추첨`: 음성채널 인원을 티어 역할 가중치로 5대5 팀에 배정, 배정 후 통화방 이동 버튼
+- 스킨 이름, 아이콘, 티어 정보는 valorant-api.com 메타데이터로 해석하고 파일에 캐시한다
 
 ## 동작 방식
 
-Riot Sign-On QR 로그인으로 받은 ssid를 Fernet으로 암호화해 SQLite에 보관하고, 조회 시 ssid로 재인증(reauth)해 스토어프론트·지갑을 읽는다. 인증·조회는 스레드로 병렬화하고, 선택 상점(야시장·번들·장식·지갑)은 개별 best-effort로 처리해 하나가 실패해도 나머지는 표시한다. 응답은 discord.py 임베드로 렌더한다.
+QR 로그인으로 받은 ssid를 Fernet으로 암호화해 SQLite에 보관하고, 조회할 때마다 ssid로 재인증해 Riot 비공식 스토어 API에서 스토어프론트와 지갑을 읽는다. 야시장, 번들, 장식, 지갑 조회는 각각 독립적으로 처리해 하나가 실패해도 나머지는 표시한다.
 
-## 기술 스택
+## 실행
 
-Python, discord.py, httpx, pydantic, aiosqlite, cryptography(Fernet). 데이터 소스는 Riot 비공식 스토어 API·valorant-api.com. NAS(PMC) 상시 구동.
+```bash
+pip install -r requirements.txt
+cp .env.example .env
+python main_bot.py
+```
 
-## 제약
+봇 없이 터미널에서 본인 상점만 확인하려면 `python main.py`를 실행한다.
 
-비공식 툴 — 본인 계정만, 자기 책임하에 이용. ssid는 계정 접근 자격이라 암호화 보관하며 저장소·전송 대상에서 제외한다.
+## 설정
+
+| 키 | 설명 |
+|---|---|
+| DISCORD_TOKEN | Discord 봇 토큰 |
+| FERNET_KEY | ssid 암호화 키. `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 로 생성 |
+| GUILD_ID | 선택. 지정하면 해당 서버에 슬래시 명령을 즉시 동기화 |
+| SENTRY_DSN | 선택. 지정하면 오류를 Sentry로 전송 |
