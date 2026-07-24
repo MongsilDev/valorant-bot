@@ -218,22 +218,32 @@ class MapRouletteView(_ExpiringView):
     def __init__(self, maps: list):
         super().__init__()
         self.maps = maps
-        self.last = None  # 직전 결과 맵 이름 — 재추첨 시 제외
+        self.last = None       # 직전 결과 맵 이름 — 재추첨 시 제외
+        self._spinning = False  # 재진입 가드 — 동시 클릭 시 편집 교차·rate limit 예산 초과 방지
 
     async def spin(self):
         # 룰렛: 이름과 이미지를 슬롯처럼 돌리다 결과 공개(self.message 편집).
         # 재추첨이면 직전 결과는 후보에서 제외(연속 중복 방지).
-        pool = [m for m in self.maps if m["name"] != self.last] or self.maps
-        for m in random.sample(pool, k=min(_SPIN_FRAMES, len(pool))):
-            await self.message.edit(embed=map_spin_embed(m), view=None)  # 연출 중 버튼 숨김(연타 방지)
-            await asyncio.sleep(_SPIN_INTERVAL)
-        pick = random.choice(pool)
-        self.last = pick["name"]
-        await self.message.edit(embed=map_result_embed(pick), view=self)
+        if self._spinning:
+            return
+        self._spinning = True
+        try:
+            pool = [m for m in self.maps if m["name"] != self.last] or self.maps
+            for m in random.sample(pool, k=min(_SPIN_FRAMES, len(pool))):
+                await self.message.edit(embed=map_spin_embed(m), view=None)  # 연출 중 버튼 숨김
+                await asyncio.sleep(_SPIN_INTERVAL)
+            pick = random.choice(pool)
+            self.last = pick["name"]
+            await self.message.edit(embed=map_result_embed(pick), view=self)
+        finally:
+            self._spinning = False
 
     @discord.ui.button(label="다시 뽑기", emoji="🎲", style=discord.ButtonStyle.secondary)
     async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer()
+        # 인터랙션의 정규 Message로 교체 — 최초 followup(웹훅) 메시지는 토큰이 15분 만료라
+        # 오래 살아있는 뷰에서 편집이 401로 실패할 수 있음.
+        self.message = interaction.message
         await self.spin()
 
 

@@ -301,6 +301,10 @@ def _fetch_maps_sync() -> list:
     s = new_session()
     try:
         return valapi.standard_maps(s)
+    except Exception as e:
+        # 전송계층 예외(접속 불가 등)도 빈 리스트로 — commands의 안내 문구 경로를 태운다.
+        print("[valorant-bot] 맵 목록 조회 실패:", e, flush=True)
+        return []
     finally:
         s.close()
 

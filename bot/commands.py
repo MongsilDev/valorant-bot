@@ -3,12 +3,29 @@ import io
 import time
 
 import discord
+import sentry_sdk
 from discord import app_commands
 
 from bot import session, views
 
 
 def setup_commands(tree: app_commands.CommandTree, db):
+
+    @tree.error
+    async def on_command_error(interaction: discord.Interaction,
+                               error: app_commands.AppCommandError):
+        # 미처리 명령 예외의 최종 방어선 — defer 후 조용히 죽어 '응답 없음'으로 끝나지 않게.
+        print(f"[valorant-bot] 명령 오류({interaction.command and interaction.command.name}):",
+              error, flush=True)
+        sentry_sdk.capture_exception(error)
+        msg = views.build_text_view("오류가 발생했어요. 잠시 후 다시 시도하세요.")
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(view=msg, ephemeral=True)
+            else:
+                await interaction.response.send_message(view=msg, ephemeral=True)
+        except Exception:
+            pass
 
     @tree.command(name="계정", description="Riot 계정 연동 관리")
     async def account(interaction: discord.Interaction):
