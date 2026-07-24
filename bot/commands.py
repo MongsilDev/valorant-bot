@@ -87,29 +87,27 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 ephemeral=True)
             return
         if len(members) > teams.ROSTER:
-            if len(members) > 25:  # Select 옵션 상한
+            if len(members) > views.SELECT_MAX:  # 제외 UI가 감당 못 하는 규모
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        "음성채널 인원이 너무 많아요(25명 초과). 인원을 줄이고 다시 시도하세요."),
+                        f"음성채널 인원이 너무 많아요({views.SELECT_MAX}명 초과)."
+                        " 인원을 줄이고 다시 시도하세요."),
                     ephemeral=True)
                 return
             # 초과 인원은 제외 선택 UI로 10명을 맞춘 뒤 배정.
             await interaction.response.send_message(
                 view=views.TeamPickView(members), ephemeral=True)
             return
-        # 정확히 10명 — 티어 검증 후 바로 배정.
-        missing = views.tier_missing(members)
+        # 정확히 10명 — 티어 검증(1회) 후 바로 배정.
+        players, meta, missing = views.resolve_roster(members)
         if missing:
             await interaction.response.send_message(
-                view=views.build_text_view(
-                    "티어 역할이 없어서 배정할 수 없어요: "
-                    + ", ".join(m.display_name for m in missing)
-                    + "\n티어 역할 받고 다시 시도하세요."),
+                view=views.build_text_view(views.missing_tier_message(missing)),
                 ephemeral=True)
             return
         await interaction.response.defer()
         message = await interaction.followup.send(embed=views.team_spin_embed(), wait=True)
-        await views.launch_draft(message, members, interaction.guild)
+        await views.launch_draft(message, players, meta, interaction.guild)
 
 
 async def _send_account(interaction: discord.Interaction, db):
