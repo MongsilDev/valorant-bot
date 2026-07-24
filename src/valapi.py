@@ -54,12 +54,21 @@ def client_version(session) -> str:
 _MAPS_CACHE = {}  # lang -> {"v": maps, "t": time} — 맵 목록도 패치 때만 바뀜 → 버전과 같은 TTL
 
 
+def cached_maps(lang: str = DEFAULT_LANG):
+    """TTL 유효한 맵 목록 캐시. 미스면 None — 호출부가 세션 생성 없이 히트를 먼저 확인할 수 있게."""
+    c = _MAPS_CACHE.get(lang)
+    if c and time.time() - c["t"] < _VERSION_TTL:
+        return c["v"]
+    return None
+
+
 def standard_maps(session, lang: str = DEFAULT_LANG) -> list:
     """스탠다드(폭탄 설치) 맵 목록 [{name, icon}]. 난투/사격장 등은 tacticalDescription 부재로 제외."""
     now = time.time()
+    cached = cached_maps(lang)
+    if cached is not None:
+        return cached
     c = _MAPS_CACHE.get(lang)
-    if c and now - c["t"] < _VERSION_TTL:
-        return c["v"]
     r = session.get("https://valorant-api.com/v1/maps", params={"language": lang})
     if r.status_code != 200:
         return c["v"] if c else []  # 실패 시 stale이라도 반환
@@ -188,10 +197,12 @@ def build_tier_index(session) -> dict:
 
 
 _TIER_MEMO = None
+_TIER_BUILT_AT = 0.0  # 마지막 빌드/재빌드 시각 — 미스 재빌드 쿨다운용
+_TIER_PATH = "tier_index_v2.json"
 
 
 def _tier_index(session) -> dict:
-    global _TIER_MEMO
+    global _TIER_MEMO, _TIER_BUILT_AT
     if _TIER_MEMO is not None:
         return _TIER_MEMO
     # 동시 /상점 시 이중 빌드(4회 중복 네트워크)·동시 파일쓰기 방지 — 락 안에서 double-check.
@@ -199,19 +210,47 @@ def _tier_index(session) -> dict:
         if _TIER_MEMO is not None:
             return _TIER_MEMO
         os.makedirs(_CACHE_DIR, exist_ok=True)
-        p = os.path.join(_CACHE_DIR, "tier_index_v2.json")
+        p = os.path.join(_CACHE_DIR, _TIER_PATH)
         if os.path.exists(p):
             memo = json.load(open(p))
+            _TIER_BUILT_AT = os.path.getmtime(p)  # 파일 나이 기준 쿨다운(오래됐으면 미스 시 즉시 재빌드)
         else:
             memo = build_tier_index(session)
             _atomic_write_json(p, memo)
+            _TIER_BUILT_AT = time.time()
         _TIER_MEMO = memo
     return _TIER_MEMO
 
 
+def _tier_rebuild(session) -> dict:
+    """미스(신규 패치 스킨) 시 인덱스 재빌드. 쿨다운(_VERSION_TTL)으로 무의미한 반복 방지.
+
+    실패해도 기존 인덱스를 반환 — 티어색은 장식 요소라 상점 조회를 죽이면 안 됨.
+    """
+    global _TIER_MEMO, _TIER_BUILT_AT
+    with _CACHE_LOCK:
+        if time.time() - _TIER_BUILT_AT < _VERSION_TTL:
+            return _TIER_MEMO or {}
+        _TIER_BUILT_AT = time.time()  # 실패해도 쿨다운(연속 미스가 매번 네트워크 타지 않게)
+        try:
+            memo = build_tier_index(session)
+        except Exception as e:
+            print("[valorant-bot] 티어 인덱스 재빌드 실패:", e, flush=True)
+            return _TIER_MEMO or {}
+        _atomic_write_json(os.path.join(_CACHE_DIR, _TIER_PATH), memo)
+        _TIER_MEMO = memo
+    return memo
+
+
 def tier_info(session, level_uuid: str):
-    """스킨 레벨 UUID → {"c","n","i"} 또는 None."""
-    return _tier_index(session).get(level_uuid)
+    """스킨 레벨 UUID → {"c","n","i"} 또는 None.
+
+    인덱스에 없는 uuid는 신규 패치 스킨일 수 있어 재빌드 후 한 번 더 조회
+    (영구 캐시가 신 스킨의 티어색을 영영 못 내던 문제 방지)."""
+    info = _tier_index(session).get(level_uuid)
+    if info is None:
+        info = _tier_rebuild(session).get(level_uuid)
+    return info
 
 
 def tier_color(session, level_uuid: str):  # 하위호환

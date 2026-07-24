@@ -153,6 +153,28 @@ def test_standard_maps_filters_and_caches():
         valapi._MAPS_CACHE.clear()  # 모듈 전역 캐시 오염 방지
 
 
+def test_tier_info_rebuilds_on_miss(tmp_path, monkeypatch):
+    # 인덱스에 없는 uuid(신규 패치 스킨) → 쿨다운 지났으면 재빌드 후 재조회.
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    calls = {"n": 0}
+
+    def _build(s):
+        calls["n"] += 1
+        return {"L1": {"c": 1, "n": "a", "i": ""}, "L2": {"c": 2, "n": "b", "i": ""}}
+
+    monkeypatch.setattr(valapi, "build_tier_index", _build)
+    valapi._TIER_MEMO = {"L1": {"c": 1, "n": "a", "i": ""}}
+    valapi._TIER_BUILT_AT = 0.0  # 쿨다운 경과 상태
+    try:
+        assert valapi.tier_info(None, "L2") == {"c": 2, "n": "b", "i": ""}  # 미스 → 재빌드로 발견
+        assert calls["n"] == 1
+        assert valapi.tier_info(None, "L3") is None  # 쿨다운 내 재미스는 재빌드 안 탐
+        assert calls["n"] == 1
+    finally:
+        valapi._TIER_MEMO = None
+        valapi._TIER_BUILT_AT = 0.0
+
+
 def test_client_version_is_cached():
     valapi._VERSION_CACHE["v"] = None
     valapi._VERSION_CACHE["t"] = 0.0
