@@ -144,3 +144,17 @@ def test_login_view_references_attachment():
     payload = str(v.to_components())
     assert "attachment://qr.png" in payload
     assert "<t:2000:R>" in payload
+
+
+def test_team_result_embed_lists_both_teams_with_tier():
+    # 배정 결과 카드: 공/수 필드에 멤버 이름 + 티어(괄호). 티어합 등 숫자는 노출 안 함.
+    players = [(i, 5) for i in range(10)]
+    meta = {i: (f"P{i}", "골드") for i in range(10)}
+    v = views.TeamDraftView(players, meta, guild=None)
+    v.attack, v.defense = list(range(5)), list(range(5, 10))
+    e = v._result_embed()
+    assert [f.name for f in e.fields] == ["🔴 공격팀", "🔵 수비팀"]
+    assert "P0 (골드)" in e.fields[0].value
+    assert "P5 (골드)" in e.fields[1].value
+    # 티어합 같은 밸런스 숫자는 화면에 넣지 않는다.
+    assert "25" not in e.fields[0].value

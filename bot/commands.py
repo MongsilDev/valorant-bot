@@ -6,7 +6,7 @@ import discord
 import sentry_sdk
 from discord import app_commands
 
-from bot import session, views
+from bot import session, teams, views
 
 
 def setup_commands(tree: app_commands.CommandTree, db):
@@ -67,6 +67,49 @@ def setup_commands(tree: app_commands.CommandTree, db):
         view = views.MapRouletteView(maps)
         view.message = await interaction.followup.send(embed=views.map_spin_embed(), wait=True)
         await view.spin()
+
+    @tree.command(name="팀추첨", description="음성채널 인원으로 5대5 내전 팀 밸런스 배정")
+    async def team_draft(interaction: discord.Interaction):
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                view=views.build_text_view("서버 음성채널에서 사용하세요."), ephemeral=True)
+            return
+        voice = interaction.user.voice
+        if not voice or not voice.channel:
+            await interaction.response.send_message(
+                view=views.build_text_view("음성채널에 들어가서 사용하세요."), ephemeral=True)
+            return
+        members = [m for m in voice.channel.members if not m.bot]  # 봇 계정 제외
+        if len(members) < teams.ROSTER:
+            await interaction.response.send_message(
+                view=views.build_text_view(
+                    f"5대5 내전은 {teams.ROSTER}명이 필요해요. 지금 {len(members)}명이에요."),
+                ephemeral=True)
+            return
+        if len(members) > teams.ROSTER:
+            if len(members) > 25:  # Select 옵션 상한
+                await interaction.response.send_message(
+                    view=views.build_text_view(
+                        "음성채널 인원이 너무 많아요(25명 초과). 인원을 줄이고 다시 시도하세요."),
+                    ephemeral=True)
+                return
+            # 초과 인원은 제외 선택 UI로 10명을 맞춘 뒤 배정.
+            await interaction.response.send_message(
+                view=views.TeamPickView(members), ephemeral=True)
+            return
+        # 정확히 10명 — 티어 검증 후 바로 배정.
+        missing = views.tier_missing(members)
+        if missing:
+            await interaction.response.send_message(
+                view=views.build_text_view(
+                    "티어 역할이 없어서 배정할 수 없어요: "
+                    + ", ".join(m.display_name for m in missing)
+                    + "\n티어 역할 받고 다시 시도하세요."),
+                ephemeral=True)
+            return
+        await interaction.response.defer()
+        message = await interaction.followup.send(embed=views.team_spin_embed(), wait=True)
+        await views.launch_draft(message, members, interaction.guild)
 
 
 async def _send_account(interaction: discord.Interaction, db):

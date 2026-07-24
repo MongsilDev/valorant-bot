@@ -4,6 +4,8 @@ import random
 import discord
 from discord import ui
 
+from bot import teams
+
 VALORANT_RED = 0xFF4655
 KC_GOLD = 0xE6C34C  # 장식은 킹덤 크레딧(KC=금색 통화)으로 사므로 금색으로 통화 힌트
 # 시작 시 client가 VP/KC 애플리케이션 이모지 마크업(`<:vp:id>`)을 채운다. 없으면 텍스트 폴백.
@@ -256,3 +258,150 @@ def build_login_view(deadline_unix: int) -> ui.LayoutView:
         accent_colour=VALORANT_RED,
     ))
     return view
+
+
+# ── 5대5 내전 팀 추첨 ─────────────────────────────────────────────
+
+def team_spin_embed() -> discord.Embed:
+    # 셔플 연출용 기본 프레임(제목만). 프레임 본문은 spin()이 갈아끼운다.
+    return discord.Embed(title="🎲 팀 짜는 중", colour=_SPIN_GREY)
+
+
+def tier_missing(members: list) -> list:
+    """티어 역할이 없는 멤버 목록(있으면 배정 리젝 대상)."""
+    return [m for m in members if teams.tier_of([r.name for r in m.roles]) is None]
+
+
+async def launch_draft(message, members: list, guild):
+    """티어 검증이 끝난 members(정확히 10명)로 공개 message에 팀 배정을 시작한다."""
+    players, meta = [], {}
+    for m in members:
+        tier_name, weight = teams.tier_of([r.name for r in m.roles])  # 검증됨: None 아님
+        players.append((m.id, weight))
+        meta[m.id] = (m.display_name, tier_name)
+    view = TeamDraftView(players, meta, guild)
+    view.message = message
+    await view.spin()
+
+
+class TeamDraftView(_ExpiringView):
+    """음성채널 인원 5:5 밸런스 배정 — 셔플 연출 후 공개, 재배정·통화방 이동은 누구나."""
+
+    def __init__(self, players: list, meta: dict, guild):
+        super().__init__()
+        self.players = players       # [(id, weight)] — 정확히 10명
+        self.meta = meta             # id -> (표시이름, 티어명)
+        self.guild = guild
+        self.attack = []             # 배정된 공격팀 id
+        self.defense = []
+        self.last = None             # 직전 분할(canonical frozenset) — 재배정 시 제외
+        self._spinning = False       # 재진입 가드(동시 클릭 편집 교차·rate limit 방지)
+
+    def _team_lines(self, ids: list) -> str:
+        return "\n".join(f"{self.meta[i][0]} ({self.meta[i][1]})" for i in ids)
+
+    def _spin_embed(self, side_a: list, side_b: list) -> discord.Embed:
+        # 연출 프레임: 무채색 + 이름만 슬롯처럼 뒤섞임(티어 미표기).
+        e = discord.Embed(title="🎲 팀 짜는 중", colour=_SPIN_GREY)
+        e.add_field(name="🔴", value="\n".join(self.meta[i][0] for i in side_a), inline=True)
+        e.add_field(name="🔵", value="\n".join(self.meta[i][0] for i in side_b), inline=True)
+        return e
+
+    def _result_embed(self) -> discord.Embed:
+        e = discord.Embed(title="⚔️ 내전 팀 배정", colour=VALORANT_RED)
+        e.add_field(name="🔴 공격팀", value=self._team_lines(self.attack), inline=True)
+        e.add_field(name="🔵 수비팀", value=self._team_lines(self.defense), inline=True)
+        return e
+
+    async def spin(self):
+        if self._spinning:
+            return
+        self._spinning = True
+        try:
+            a, b = teams.balance(self.players, exclude=self.last)  # a는 players[0] 포함(canonical)
+            self.last = frozenset(a)
+            # 공/수는 코인플립(밸런스와 무관, canonical 정체성은 self.last로 유지).
+            self.attack, self.defense = (a, b) if random.random() < 0.5 else (b, a)
+            ids = [p[0] for p in self.players]
+            for _ in range(_SPIN_FRAMES):
+                random.shuffle(ids)
+                await self.message.edit(
+                    embed=self._spin_embed(ids[:teams.TEAM_SIZE], ids[teams.TEAM_SIZE:]),
+                    view=None)  # 연출 중 버튼 숨김
+                await asyncio.sleep(_SPIN_INTERVAL)
+            await self.message.edit(embed=self._result_embed(), view=self)
+        finally:
+            self._spinning = False
+
+    @discord.ui.button(label="다시 배정", emoji="🎲", style=discord.ButtonStyle.secondary)
+    async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        self.message = interaction.message  # 웹훅(followup) 15분 토큰 만료 회피
+        await self.spin()
+
+    @discord.ui.button(label="통화방 이동", emoji="🔀", style=discord.ButtonStyle.success)
+    async def move(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer(ephemeral=True)
+        atk = discord.utils.get(self.guild.voice_channels, name=teams.VC_ATTACK)
+        dfn = discord.utils.get(self.guild.voice_channels, name=teams.VC_DEFENSE)
+        if not atk or not dfn:
+            await interaction.followup.send(
+                "이동할 통화방(내전 공격팀/수비팀)을 찾지 못했어요.", ephemeral=True)
+            return
+        failed = []
+        for ids, ch in ((self.attack, atk), (self.defense, dfn)):
+            for i in ids:
+                m = self.guild.get_member(i)
+                if m is None:
+                    failed.append(self.meta[i][0])
+                    continue
+                try:
+                    await m.move_to(ch)
+                except Exception:
+                    failed.append(self.meta[i][0])  # 음성방 이탈 등
+        if failed:
+            await interaction.followup.send(
+                "이동 실패(음성방을 나갔거나 권한 문제): " + ", ".join(failed), ephemeral=True)
+        else:
+            await interaction.followup.send("공격팀과 수비팀 통화방으로 이동했어요.", ephemeral=True)
+
+
+class TeamPickView(discord.ui.View):
+    """음성채널 인원이 10명을 넘을 때, 제외할 사람을 골라 10명으로 맞추는 뷰(ephemeral)."""
+
+    def __init__(self, members: list):
+        super().__init__(timeout=_VIEW_TIMEOUT)
+        self.members = {m.id: m for m in members}
+        self.excluded = set()
+        opts = [discord.SelectOption(label=m.display_name[:100], value=str(m.id))
+                for m in members[:25]]  # Select 옵션 상한 25
+        self.sel = discord.ui.Select(
+            placeholder="제외할 사람 선택(여러 명 가능)",
+            min_values=0, max_values=len(opts), options=opts)
+        self.sel.callback = self._on_select
+        self.add_item(self.sel)
+
+    async def _on_select(self, interaction: discord.Interaction):
+        self.excluded = {int(v) for v in self.sel.values}
+        remain = len(self.members) - len(self.excluded)
+        state = "준비됨" if remain == teams.ROSTER else f"{teams.ROSTER}명 필요"
+        await interaction.response.edit_message(
+            content=f"제외 {len(self.excluded)}명, 대상 {remain}명 ({state})")
+
+    @discord.ui.button(label="배정 시작", emoji="⚔️", style=discord.ButtonStyle.primary)
+    async def start(self, interaction: discord.Interaction, button: discord.ui.Button):
+        pool = [m for mid, m in self.members.items() if mid not in self.excluded]
+        if len(pool) != teams.ROSTER:
+            await interaction.response.send_message(
+                f"딱 {teams.ROSTER}명이어야 해요. 지금 {len(pool)}명이에요. 제외를 조정하세요.",
+                ephemeral=True)
+            return
+        missing = tier_missing(pool)
+        if missing:
+            await interaction.response.send_message(
+                "티어 역할이 없어요: " + ", ".join(m.display_name for m in missing)
+                + ". 티어 역할 받고 다시 시도하세요.", ephemeral=True)
+            return
+        await interaction.response.edit_message(content="✅ 팀 배정을 시작했어요.", view=None)
+        message = await interaction.channel.send(embed=team_spin_embed())
+        await launch_draft(message, pool, interaction.guild)
