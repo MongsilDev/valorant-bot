@@ -48,20 +48,20 @@ def balance(players, exclude=None, rng=random):
     ids = [p[0] for p in players]
     wmap = dict(players)
     first = ids[0]
+    total = sum(wmap.values())
     half = len(ids) // 2
 
     best_diff = None
     candidates = []
-    for combo in itertools.combinations(ids, half):
-        if first not in combo:  # {a, b} 대칭쌍 중 한쪽만 대표로
-            continue
-        side = set(combo)
-        diff = abs(sum(wmap[i] for i in side)
-                   - sum(wmap[i] for i in ids if i not in side))
+    # first를 고정하고 나머지에서 half-1명을 뽑으면 {a,b} 대칭쌍 중 한쪽만 생성된다.
+    # 전체 합은 불변이므로 한쪽 합만으로 차이를 구한다: |side - (total-side)| = |2*side - total|.
+    for combo in itertools.combinations(ids[1:], half - 1):
+        side = frozenset((first, *combo))
+        diff = abs(2 * sum(wmap[i] for i in side) - total)
         if best_diff is None or diff < best_diff:
-            best_diff, candidates = diff, [frozenset(side)]
+            best_diff, candidates = diff, [side]
         elif diff == best_diff:
-            candidates.append(frozenset(side))
+            candidates.append(side)
 
     pool = [c for c in candidates if c != exclude] or candidates
     pick = rng.choice(pool)
