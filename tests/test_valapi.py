@@ -115,12 +115,23 @@ def test_resolve_item_falls_back_when_no_display_name(tmp_path, monkeypatch):
     name, icon = valapi.resolve_item(
         sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "ABCDEFGH1", lang="ko-KR")
     assert name == "ABCDEFGH" and icon == ""
+    # 폴백은 영구 캐시하지 않음 — 다음 조회에서 재시도 가능해야 함(캐시 오염 방지).
+    assert not (tmp_path / "meta_ko-KR_ABCDEFGH1.json").exists()
+
+
+def test_resolve_item_does_not_cache_transient_404(tmp_path, monkeypatch):
+    # 신규 아이템이 아직 valorant-api에 없을 때(404) 폴백을 반환하되 캐시 안 함.
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _FakeSession({"status": 404}, status=404)
+    name, icon = valapi.resolve_item(
+        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "NEWITEM12", lang="ko-KR")
+    assert name == "NEWITEM1" and icon == ""
+    assert not (tmp_path / "meta_ko-KR_NEWITEM12.json").exists()
 
 
 def test_standard_maps_filters_and_caches():
-    # tacticalDescription 없는 맵(난투/사격장)은 제외, 목록은 TTL 캐시.
-    valapi._MAPS_CACHE["v"] = None
-    valapi._MAPS_CACHE["t"] = 0.0
+    # tacticalDescription 없는 맵(난투/사격장)은 제외, 목록은 언어별 TTL 캐시.
+    valapi._MAPS_CACHE.clear()
     calls = {"n": 0}
 
     class _S:
@@ -132,9 +143,14 @@ def test_standard_maps_filters_and_caches():
             ]})
 
     s = _S()
-    maps = valapi.standard_maps(s)
-    assert maps == [{"name": "어센트", "icon": "http://i/a"}]
-    assert valapi.standard_maps(s) == maps and calls["n"] == 1  # 두 번째는 캐시
+    try:
+        maps = valapi.standard_maps(s)
+        assert maps == [{"name": "어센트", "icon": "http://i/a"}]
+        assert valapi.standard_maps(s) == maps and calls["n"] == 1  # 두 번째는 캐시
+        valapi.standard_maps(s, lang="en-US")
+        assert calls["n"] == 2  # 언어가 다르면 캐시 공유 안 함
+    finally:
+        valapi._MAPS_CACHE.clear()  # 모듈 전역 캐시 오염 방지
 
 
 def test_client_version_is_cached():

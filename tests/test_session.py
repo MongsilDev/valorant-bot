@@ -5,6 +5,11 @@ import pytest
 from bot import session
 
 
+class _DummySession:
+    def close(self):
+        pass
+
+
 class _Offer:
     def __init__(self, uuid, vp):
         self.skin_uuid = uuid
@@ -12,7 +17,7 @@ class _Offer:
 
 
 def test_fetch_store_maps_offers_to_result(monkeypatch):
-    monkeypatch.setattr(session, "new_session", lambda: object())
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
 
     class _RA:
         def reauth(self, s, ssid):
@@ -122,7 +127,7 @@ def test_fetch_account_summary(monkeypatch):
 
 
 def test_fetch_store_reauth_fail_raises(monkeypatch):
-    monkeypatch.setattr(session, "new_session", lambda: object())
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
 
     class _RA:
         def reauth(self, s, ssid):
@@ -135,7 +140,7 @@ def test_fetch_store_reauth_fail_raises(monkeypatch):
 
 def _core_stubs(monkeypatch):
     """오늘의 상점(핵심)만 성공하는 최소 스텁 — 선택 상점 격리 테스트용."""
-    monkeypatch.setattr(session, "new_session", lambda: object())
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
 
     class _RA:
         def reauth(self, s, ssid):
@@ -183,7 +188,7 @@ def test_optional_store_failure_keeps_daily(monkeypatch):
 
 def test_client_version_failure_is_store_error_not_expired(monkeypatch):
     # client_version(서드파티 valorant-api) 스키마 이상은 ssid 만료가 아니므로 StoreError(재로그인 유도 금지).
-    monkeypatch.setattr(session, "new_session", lambda: object())
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
 
     class _RA:
         def reauth(self, s, ssid):

@@ -27,6 +27,19 @@ def test_store_view_buttons_for_available_sections():
     assert v.owner_id == 7  # 명령 실행자만 전환
 
 
+def test_bundle_free_item_and_truncation_marker():
+    # disc=0(100% 할인·증정)은 정가가 아니라 할인 라인으로, 절단 시 요약에 "외 N종" 표기.
+    b = BundleInfo("메가", 1425, 2375, 40, reset_unix=3000, more=4, items=[
+        BundleItemView("증정 카드", 375, 0, pct=100),
+        BundleItemView("이상 데이터", 0, 825),  # base 누락 → disc라도 표시
+    ])
+    embeds = views._bundle_embeds(b)
+    assert "외 4종" in embeds[0].description               # 절단 알림
+    assert "0" in embeds[1].description and "~~375~~" in embeds[1].description  # 무료도 할인 표기
+    assert "(-100%)" in embeds[1].description
+    assert "825" in embeds[2].description                  # VP 0이 아니라 disc 표시
+
+
 def test_store_view_multiple_bundles_get_named_buttons():
     # 동시 운영 번들 2개 → 버튼도 2개, 라벨은 번들 이름으로 구분. 탭별 만료·내용 독립.
     r = _full_result()

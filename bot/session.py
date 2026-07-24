@@ -52,7 +52,8 @@ class BundleInfo:
     base: int
     pct: int
     icon: str = ""
-    items: list = field(default_factory=list)  # BundleItemView (구성 상세)
+    items: list = field(default_factory=list)  # BundleItemView (구성 상세, 표시 상한까지만)
+    more: int = 0        # 표시 상한을 넘어 생략된 구성 수 (0이면 전부 표시됨)
     reset_unix: int = 0  # 번들별 만료(unix) — 동시 운영 번들마다 다를 수 있음
 
 
@@ -145,6 +146,13 @@ _MAX_BUNDLE_ITEMS = 8  # views 번들 카드 표시 상한과 일치 — 초과�
 
 def _fetch_store_sync(ssid: str) -> StoreResult:
     s = new_session()
+    try:
+        return _fetch_store_with(s, ssid)
+    finally:
+        s.close()
+
+
+def _fetch_store_with(s, ssid: str) -> StoreResult:
     access = _reauth_access(s, ssid)
 
     # 인증 3종 병렬(userinfo/entitlements/client_version).
@@ -196,16 +204,26 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
                  for x in nm_offers]
         return items, rem
 
+    def _bundle_item(x):
+        # 아이템 하나의 메타 해석 실패가 번들 섹션 전체를 드랍시키지 않도록 개별 폴백.
+        try:
+            name, icon = valapi.resolve_item(s, x.type_id, x.item_id)
+        except Exception:
+            name, icon = x.item_id[:8], ""
+        return BundleItemView(name=name, base=x.base, disc=x.disc, pct=x.pct,
+                              amount=x.amount, icon=icon)
+
     def _bundles():
         out = []
         for b in store.parse_bundles(raw):
-            bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
-            items = [BundleItemView(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
-                                    base=x.base, disc=x.disc, pct=x.pct,
-                                    amount=x.amount, icon=nm[1])
-                     for x in b.items[:_MAX_BUNDLE_ITEMS]]
+            try:
+                bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
+            except Exception:
+                bname, bicon = "번들", ""
+            items = [_bundle_item(x) for x in b.items[:_MAX_BUNDLE_ITEMS]]
             out.append(BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
                                   icon=bicon, items=items,
+                                  more=max(0, len(b.items) - _MAX_BUNDLE_ITEMS),
                                   reset_unix=_reset_ts(b.remaining)))
         return out
 
@@ -243,25 +261,34 @@ async def fetch_store(ssid: str) -> StoreResult:
 
 
 def _fetch_account_sync(ssid: str) -> AccountInfo:
-    """계정 요약: Riot ID + 서버 + 프로필 카드(카드는 best-effort)."""
+    """계정 요약: Riot ID + 서버(필수) + 프로필 카드(best-effort).
+
+    필수는 userinfo 하나뿐 — 카드에만 필요한 entitlements/버전/로드아웃 실패로
+    이미 확보 가능한 Riot ID·서버까지 버리지 않는다.
+    """
     s = new_session()
     try:
         access = _reauth_access(s, ssid)
         try:
-            # 상점 조회와 동일한 인증 3종 병렬 패턴. shard는 로컬 JWT 디코드라 네트워크 없음.
-            with cf.ThreadPoolExecutor(max_workers=3) as ex:
-                f_info = ex.submit(_call, riot_auth.fetch_userinfo, access)
-                f_ent = ex.submit(_call, riot_auth.fetch_entitlements, access)
-                f_ver = ex.submit(_call, valapi.client_version)
-                shard = riot_auth.fetch_shard(s, access)
-                info = f_info.result()
-                ent = f_ent.result()
-                ver = f_ver.result()
+            info = riot_auth.fetch_userinfo(s, access)
+            puuid = info["sub"]
+        except KeyError as e:
+            # 200이어도 sub 누락 = 토큰 사실상 만료 → 재로그인 유도(상점 플로우와 동일 판정).
+            raise SessionExpired(f"인증 응답 필드 없음(만료 추정): {e}")
+        except SessionExpired:
+            raise
         except Exception as e:
             raise StoreError(str(e))
-        t = TokenSet(access_token=access, entitlements_token=ent)
-        card = _safe("프로필", lambda: _card_icon(s, t, info["sub"], shard, ver), "")
-        return AccountInfo(riot_id=_riot_id(info), shard=shard, card_icon=card)
+        shard = riot_auth.fetch_shard(s, access)  # 로컬 JWT 디코드 — 네트워크 없음
+
+        def _card():
+            ent = riot_auth.fetch_entitlements(s, access)
+            ver = valapi.client_version(s)
+            t = TokenSet(access_token=access, entitlements_token=ent)
+            return _card_icon(s, t, puuid, shard, ver)
+
+        return AccountInfo(riot_id=_riot_id(info), shard=shard,
+                           card_icon=_safe("프로필", _card, ""))
     finally:
         s.close()
 

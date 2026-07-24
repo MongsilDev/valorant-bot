@@ -79,15 +79,18 @@ def _bundle_embeds(b) -> list:
     # 번들 하나(BundleInfo)의 요약 + 구성 아이템 카드.
     vp = vp_label()
     # 티어 없는 상점은 브랜드색 통일. 구성 수는 아이템 카드가 나열되므로 별도 표기 안 함.
-    out = [_card(_discount_line(vp, b.disc, b.base, b.pct),
-                 title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
-    # 구성 아이템 상세 — 헤더(1)+요약(1) 포함 embed 10개 한도라 최대 8종 표시.
-    for it in b.items[:8]:
+    summary = _discount_line(vp, b.disc, b.base, b.pct)
+    if b.more:
+        summary += f"\n외 {b.more}종"  # 표시 상한 초과분이 있음을 알림
+    out = [_card(summary, title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
+    # 구성 아이템 상세 — session이 표시 상한(8종)까지만 담아줌. 헤더(1)+요약(1)+8 = embed 10 한도.
+    for it in b.items:
         name = it.name + (f" x{it.amount}" if it.amount > 1 else "")  # x2는 묶음 가격
-        if it.disc and it.disc < it.base:
+        if it.disc < it.base:
+            # disc=0(100% 할인·증정)도 할인 라인으로 — falsy 취급 금지.
             price = _discount_line(vp, it.disc, it.base, it.pct)  # 야시장·요약과 동일 포맷
         else:
-            price = f"{vp} {it.base:,}"
+            price = f"{vp} {(it.base or it.disc):,}"  # base 누락 데이터는 disc라도 표시
         out.append(_compact_card(name, it.icon, price, colour=VALORANT_RED))
     return out
 

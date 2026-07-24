@@ -51,23 +51,23 @@ def client_version(session) -> str:
     return v
 
 
-_MAPS_CACHE = {"v": None, "t": 0.0}  # 맵 목록도 패치 때만 바뀜 → 버전과 같은 TTL
+_MAPS_CACHE = {}  # lang -> {"v": maps, "t": time} — 맵 목록도 패치 때만 바뀜 → 버전과 같은 TTL
 
 
 def standard_maps(session, lang: str = DEFAULT_LANG) -> list:
     """스탠다드(폭탄 설치) 맵 목록 [{name, icon}]. 난투/사격장 등은 tacticalDescription 부재로 제외."""
     now = time.time()
-    if _MAPS_CACHE["v"] and now - _MAPS_CACHE["t"] < _VERSION_TTL:
-        return _MAPS_CACHE["v"]
+    c = _MAPS_CACHE.get(lang)
+    if c and now - c["t"] < _VERSION_TTL:
+        return c["v"]
     r = session.get("https://valorant-api.com/v1/maps", params={"language": lang})
     if r.status_code != 200:
-        return _MAPS_CACHE["v"] or []
+        return c["v"] if c else []  # 실패 시 stale이라도 반환
     maps = [{"name": m["displayName"],
              "icon": m.get("listViewIcon") or m.get("splash") or ""}
             for m in r.json().get("data") or [] if m.get("tacticalDescription")]
     if maps:
-        _MAPS_CACHE["v"] = maps
-        _MAPS_CACHE["t"] = now
+        _MAPS_CACHE[lang] = {"v": maps, "t": now}
     return maps
 
 
@@ -119,37 +119,44 @@ def _va_meta(session, path: str, uuid: str, lang: str):
     return None
 
 
-def _cached_meta(session, uuid: str, lang: str, resolver):
-    # 이름·아이콘은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지)
+def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
+    """이름·아이콘은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지).
+
+    resolver가 None(미해석)이면 캐시에 쓰지 않고 fallback 반환 —
+    일시 실패(신규 아이템 404·429 등)의 폴백값이 영구 캐시되는 오염 방지(resolve()와 동일 원칙).
+    """
     os.makedirs(_CACHE_DIR, exist_ok=True)
     cp = os.path.join(_CACHE_DIR, f"meta_{lang}_{uuid}.json")
     if os.path.exists(cp):
         d = json.load(open(cp))
         return d["name"], d["icon"]
-    name, icon = resolver()
-    _atomic_write_json(cp, {"name": name, "icon": icon})
-    return name, icon
+    m = resolver()
+    if m is None:
+        return fallback
+    _atomic_write_json(cp, {"name": m[0], "icon": m[1]})
+    return m
 
 
 def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
-    """장식/번들 아이템 → (이름, 아이콘). 실패 시 (UUID앞8, "")."""
+    """장식/번들 아이템 → (이름, 아이콘). 실패 시 (UUID앞8, "") — 캐시 안 함."""
     def _resolve():
         ep = _ITEM_ENDPOINTS.get(type_id)
         if not ep:
-            return item_id[:8], ""
+            return None
         paths = [ep, ep + "/levels"] if ep == "buddies" else [ep]  # 부적은 level 엔드포인트일 수 있음
         for path in paths:
             m = _va_meta(session, path, item_id, lang)
             if m:
                 return m
-        return item_id[:8], ""
-    return _cached_meta(session, item_id, lang, _resolve)
+        return None
+    return _cached_meta(session, item_id, lang, _resolve, (item_id[:8], ""))
 
 
 def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG):
-    """번들 → (이름, 아이콘)."""
+    """번들 → (이름, 아이콘). 실패 시 ("번들", "") — 캐시 안 함."""
     return _cached_meta(session, data_asset_id, lang,
-                        lambda: _va_meta(session, "bundles", data_asset_id, lang) or ("번들", ""))
+                        lambda: _va_meta(session, "bundles", data_asset_id, lang),
+                        ("번들", ""))
 
 
 # ---- 컨텐츠 티어 (스킨 레벨 UUID → 대표색/이름/아이콘) ----
