@@ -24,8 +24,13 @@ def _token_from_uri(uri: str) -> str:
     return m.group(1)
 
 
+def _id_token_from_uri(uri: str) -> str:
+    m = re.search(r"id_token=([^&]+)", uri)
+    return m.group(1) if m else ""
+
+
 def reauth(session, ssid: str) -> TokenSet:
-    # ssid 쿠키 기반 재인증: GET /authorize → 303 리다이렉트 Location fragment에 access_token
+    # ssid 쿠키 기반 재인증: GET /authorize → 303 리다이렉트 Location fragment에 access_token + id_token
     session.cookies.set("ssid", ssid, domain="auth.riotgames.com")
     params = {
         "client_id": "play-valorant-web-prod",
@@ -38,7 +43,7 @@ def reauth(session, ssid: str) -> TokenSet:
     loc = r.headers.get("location", "")
     if "access_token" not in loc:
         raise ValueError(f"reauth 실패(ssid 만료/무효?): status={r.status_code} loc={loc[:120]}")
-    return TokenSet(access_token=_token_from_uri(loc), ssid=ssid)
+    return TokenSet(access_token=_token_from_uri(loc), id_token=_id_token_from_uri(loc), ssid=ssid)
 
 
 def fetch_entitlements(session, access_token: str) -> str:
@@ -62,6 +67,9 @@ _REGION_TO_SHARD = {
     "na": "na", "latam": "na", "br": "na",
     "eu": "eu", "ap": "ap", "kr": "kr",
 }
+# cluster(dat.c) 접미사 숫자를 떼고 region으로 — PAS까지 실패했을 때의 최후 폴백.
+_CLUSTER_TO_REGION = {"ap1": "ap", "kr1": "kr", "na1": "na", "na2": "na",
+                      "eu1": "eu", "eu2": "eu", "br1": "br", "latam1": "latam", "pbe1": "na"}
 
 
 def _decode_jwt_payload(token: str) -> dict:
@@ -70,11 +78,31 @@ def _decode_jwt_payload(token: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(payload))
 
 
-def fetch_shard(session, access_token: str) -> str:
-    # storefront shard를 access_token의 dat.r(region)에서 도출.
-    # PAS(riot-geo) 엔드포인트는 메서드/스키마가 불안정해 토큰 클레임을 신뢰원으로 사용.
+def _pas_region(session, access_token: str, id_token: str) -> str:
+    """PAS(riot-geo)로 계정의 실제 라이브 지역 조회. 실패 시 ""."""
+    r = session.put("https://riot-geo.pas.si.riotgames.com/pas/v1/product/valorant",
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    json={"id_token": id_token})
+    if r.status_code != 200 or r.text.count(".") != 2:
+        return ""
+    return str((_decode_jwt_payload(r.text).get("affinities") or {}).get("live", "")).lower()
+
+
+def fetch_shard(session, access_token: str, id_token: str = "") -> str:
+    """storefront shard 도출. 토큰 dat.r → PAS affinity → cluster 추론 순.
+
+    일부 계정은 access_token의 dat에 region('r')이 없어(cluster 'c'만 존재) 예전엔 무조건
+    'na'로 폴백돼 엉뚱한 지역의 (빈) 상점·잔액을 조회했다. 그런 계정은 PAS로 실제 지역을 확정한다.
+    """
     dat = _decode_jwt_payload(access_token).get("dat", {})
     region = str(dat.get("r", "")).lower()
+    if not region and id_token:
+        try:
+            region = _pas_region(session, access_token, id_token)
+        except Exception as e:
+            print("[valorant-bot] PAS 지역 조회 실패:", e, flush=True)
+    if not region:  # dat.r·PAS 모두 실패 → cluster 접미사로 추론
+        region = _CLUSTER_TO_REGION.get(str(dat.get("c", "")).lower(), "")
     return _REGION_TO_SHARD.get(region, region or "na")
 
 

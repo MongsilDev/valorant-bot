@@ -27,7 +27,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         fetch_userinfo = staticmethod(
             lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
-        fetch_shard = staticmethod(lambda s, a: "kr")
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
@@ -109,7 +109,7 @@ def test_fetch_account_summary(monkeypatch):
         fetch_userinfo = staticmethod(
             lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
-        fetch_shard = staticmethod(lambda s, a: "kr")
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
 
     class _ST:
         fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "C1")
@@ -148,7 +148,7 @@ def _core_stubs(monkeypatch):
             return TokenSet(access_token="AT")
         fetch_userinfo = staticmethod(lambda s, a: {"sub": "PU", "acct": {}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
-        fetch_shard = staticmethod(lambda s, a: "kr")
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
@@ -196,7 +196,7 @@ def test_client_version_failure_is_store_error_not_expired(monkeypatch):
             return TokenSet(access_token="AT")
         fetch_userinfo = staticmethod(lambda s, a: {"sub": "PU", "acct": {}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
-        fetch_shard = staticmethod(lambda s, a: "kr")
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
@@ -222,7 +222,7 @@ def test_missing_auth_field_raises_session_expired(monkeypatch):
             return TokenSet(access_token="AT")
         fetch_userinfo = staticmethod(lambda s, a: {})  # sub 누락
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
-        fetch_shard = staticmethod(lambda s, a: "kr")
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
     with pytest.raises(session.SessionExpired):

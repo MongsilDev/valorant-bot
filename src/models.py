@@ -4,6 +4,7 @@ from pydantic import BaseModel
 class TokenSet(BaseModel):
     access_token: str
     entitlements_token: str = ""
+    id_token: str = ""     # reauth 시 발급 — shard 도출용 PAS 조회에 필요
     ssid: str = ""
 
 

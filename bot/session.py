@@ -119,10 +119,10 @@ def _reset_ts(rem: int) -> int:
     return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
 
 
-def _reauth_access(s, ssid: str) -> str:
-    """ssid 재인증 → access token. 실패는 곧 재로그인 필요."""
+def _reauth(s, ssid: str):
+    """ssid 재인증 → TokenSet(access_token·id_token). 실패는 곧 재로그인 필요."""
     try:
-        return riot_auth.reauth(s, ssid).access_token
+        return riot_auth.reauth(s, ssid)
     except Exception as e:
         raise SessionExpired(str(e))
 
@@ -153,7 +153,8 @@ def _fetch_store_sync(ssid: str) -> StoreResult:
 
 
 def _fetch_store_with(s, ssid: str) -> StoreResult:
-    access = _reauth_access(s, ssid)
+    reauthed = _reauth(s, ssid)
+    access = reauthed.access_token
 
     # 인증 3종 병렬(userinfo/entitlements/client_version).
     try:
@@ -180,7 +181,7 @@ def _fetch_store_with(s, ssid: str) -> StoreResult:
 
     # 핵심: 오늘의 상점(daily). 여기 실패는 표시할 게 없으므로 전체 실패.
     try:
-        shard = riot_auth.fetch_shard(s, access)
+        shard = riot_auth.fetch_shard(s, access, reauthed.id_token)
         raw = store.fetch_storefront(s, t, puuid, shard, ver)
         offers, remaining = store.parse_storefront(raw)
         skins = [
@@ -266,7 +267,8 @@ def _fetch_account_sync(ssid: str) -> AccountInfo:
     """
     s = new_session()
     try:
-        access = _reauth_access(s, ssid)
+        reauthed = _reauth(s, ssid)
+        access = reauthed.access_token
         try:
             info = riot_auth.fetch_userinfo(s, access)
             puuid = info["sub"]
@@ -277,7 +279,7 @@ def _fetch_account_sync(ssid: str) -> AccountInfo:
             raise
         except Exception as e:
             raise StoreError(str(e))
-        shard = riot_auth.fetch_shard(s, access)  # 로컬 JWT 디코드 — 네트워크 없음
+        shard = riot_auth.fetch_shard(s, access, reauthed.id_token)
 
         def _card():
             ent = riot_auth.fetch_entitlements(s, access)
