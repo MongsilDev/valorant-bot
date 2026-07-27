@@ -6,7 +6,6 @@
 import itertools
 import random
 
-# 발로농장 티어 역할명 → 가중치(아이언1 … 레디언트9). 서버 전용.
 TIER_WEIGHTS = {
     "아이언": 1,
     "브론즈": 2,
@@ -20,7 +19,7 @@ TIER_WEIGHTS = {
 }
 
 TEAM_SIZE = 5
-ROSTER = TEAM_SIZE * 2  # 5대5 = 10명
+ROSTER = TEAM_SIZE * 2
 
 # 배정 결과를 이동시킬 음성채널 이름(서버 전용).
 VC_ATTACK = "내전 공격팀"

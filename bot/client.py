@@ -11,7 +11,7 @@ from bot.commands import setup_commands
 from bot.store_db import StoreDB
 from src import store
 
-# 장애 추적(Sentry). DSN이 비면 transport 없이 no-op — 로컬/미설정 무해.
+# discord.py 로깅을 LoggingIntegration이 자동 수집한다. 일시적 네트워크 예외는
 # discord.py가 client.run()에서 로깅을 세팅하므로 LoggingIntegration이 미처리 명령/이벤트
 # 예외(ERROR)를 자동 수집한다. 일시적 네트워크 예외는 재시도되므로 노이즈로 보내지 않는다.
 _NOISE_EXC_NAMES = (
@@ -27,7 +27,6 @@ def _sentry_before_send(event, hint):
         return None
     return event
 
-# 통화 공식 아이콘(valorant-api). UUID는 src.store의 단일 출처를 재사용.
 _CURRENCY_ICONS = {
     "vp": f"https://media.valorant-api.com/currencies/{store.VP_UUID}/displayicon.png",
     "kc": f"https://media.valorant-api.com/currencies/{store.KC_UUID}/displayicon.png",
@@ -35,10 +34,7 @@ _CURRENCY_ICONS = {
 
 
 async def _load_currency_emojis(client) -> dict:
-    """vp/kc 통화 이모지 마크업 맵. 기존 이모지는 재사용, 없으면 생성, 실패 시 "" 폴백.
-
-    애플리케이션 이모지 목록을 한 번만 조회하고, 다운로드는 스레드로 돌려 이벤트루프 블록 방지.
-    """
+    """vp/kc 통화 이모지 마크업 맵 (준비 실패 시 "" 폴백)."""
     try:
         existing = {em.name: str(em) for em in await client.fetch_application_emojis()}
     except Exception as e:

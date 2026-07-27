@@ -9,7 +9,6 @@ _SSID_CACHE = ".cache/ssid.txt"
 
 
 def get_valorant_token(session) -> str:
-    # 캐시된 ssid 있으면 무QR reauth, 없으면 QR 로그인 후 ssid 캐시
     if os.path.exists(_SSID_CACHE):
         ssid = open(_SSID_CACHE).read().strip()
         try:

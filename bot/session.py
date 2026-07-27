@@ -14,7 +14,7 @@ class SessionExpired(Exception):
 
 
 class StoreError(Exception):
-    """상점 조회 실패."""
+    """세션 만료가 아닌 실패 — 상점·계정 조회, 토큰 교환 공통."""
 
 
 @dataclass
@@ -67,7 +67,7 @@ class Accessory:
 @dataclass
 class StoreResult:
     skins: list
-    reset_unix: int  # 초기화 시각(unix) = 조회시각 + API remaining (원시값 그대로)
+    reset_unix: int  # 초기화 시각(unix) — _reset_ts로 분 올림한 값
     riot_id: str = ""
     night_market: list = field(default_factory=list)  # NightSkin (야시장, 비활성 시 빈 리스트)
     bundles: list = field(default_factory=list)        # BundleInfo (동시 운영 번들 목록)
@@ -108,7 +108,6 @@ def _call(fn, *args):
 
 
 def _safe(label: str, fn, default):
-    """선택 상점 조회를 best-effort로 — 실패해도 로그만 남기고 default 반환(핵심 상점은 유지)."""
     try:
         return fn()
     except Exception as e:
@@ -158,7 +157,6 @@ def _fetch_store_with(s, cookies) -> StoreResult:
     reauthed = _reauth(s, cookies)
     access = reauthed.access_token
 
-    # 인증 3종 병렬(userinfo/entitlements/client_version).
     try:
         with cf.ThreadPoolExecutor(max_workers=3) as ex:
             f_info = ex.submit(_call, riot_auth.fetch_userinfo, access)
@@ -355,7 +353,7 @@ async def riot_logout(cookies) -> None:
 
 def _exchange_sync(login_token: str) -> list:
     ts = riot_auth.exchange_login_token(login_token)
-    if not ts.ssid:
+    if not any(c["name"] == "ssid" for c in ts.cookies):
         raise StoreError("ssid 획득 실패")
     return ts.cookies
 

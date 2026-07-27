@@ -8,13 +8,12 @@ from src.models import SkinMeta
 
 _CACHE_DIR = ".cache"
 DEFAULT_LANG = "ko-KR"
-# /상점은 유저마다 별도 스레드(asyncio.to_thread)에서 돌고 모든 유저가 같은 로테이션(=같은 캐시파일)을
+# /상점은 유저별 스레드로 돌지만 캐시 파일은 전 유저 공유 — 동시 truncate+write 시 파일이 깨진다.
 # 조회하므로, 캐시 쓰기는 반드시 원자적이어야 한다(동시 truncate+write → 파일 손상 → 이후 전원 크래시).
 _CACHE_LOCK = threading.Lock()
 
 
 def _atomic_write_json(path: str, obj) -> None:
-    """임시파일에 쓴 뒤 os.replace로 원자 교체 — 읽는 쪽은 항상 완전한 파일만 본다."""
     d = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(dir=d, suffix=".tmp")
     try:
@@ -37,7 +36,7 @@ def parse_skinlevel(data: dict) -> SkinMeta:
 
 
 _VERSION_CACHE = {"v": None, "t": 0.0}
-_VERSION_TTL = 6 * 3600  # 클라이언트 버전은 패치 때만 바뀜 → 6시간 캐시
+_VERSION_TTL = 6 * 3600  # 클라이언트 버전은 패치 때만 바뀐다
 
 
 def client_version(session) -> str:
@@ -97,7 +96,7 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
     data = r.json()
     if not isinstance(data.get("data"), dict):
         return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
-    _atomic_write_json(cpath, data)  # 성공만 캐시(원자적)
+    _atomic_write_json(cpath, data)
     return parse_skinlevel(data)
 
 
@@ -131,8 +130,7 @@ def _va_meta(session, path: str, uuid: str, lang: str):
 def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
     """이름·아이콘은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지).
 
-    resolver가 None(미해석)이면 캐시에 쓰지 않고 fallback 반환 —
-    일시 실패(신규 아이템 404·429 등)의 폴백값이 영구 캐시되는 오염 방지(resolve()와 동일 원칙).
+    resolver가 None이면 캐시하지 않는다 — 일시 실패(404·429)의 폴백값이 영구 캐시되는 오염 방지.
     """
     os.makedirs(_CACHE_DIR, exist_ok=True)
     cp = os.path.join(_CACHE_DIR, f"meta_{lang}_{uuid}.json")
@@ -197,7 +195,7 @@ def build_tier_index(session) -> dict:
 
 
 _TIER_MEMO = None
-_TIER_BUILT_AT = 0.0  # 마지막 빌드/재빌드 시각 — 미스 재빌드 쿨다운용
+_TIER_BUILT_AT = 0.0  # 미스 재빌드 쿨다운 기준 시각
 _TIER_PATH = "tier_index_v2.json"
 
 
@@ -245,14 +243,14 @@ def _tier_rebuild(session) -> dict:
 def tier_info(session, level_uuid: str):
     """스킨 레벨 UUID → {"c","n","i"} 또는 None.
 
-    인덱스에 없는 uuid는 신규 패치 스킨일 수 있어 재빌드 후 한 번 더 조회
-    (영구 캐시가 신 스킨의 티어색을 영영 못 내던 문제 방지)."""
+    인덱스에 없는 uuid는 신규 패치 스킨일 수 있어 재빌드 후 한 번 더 조회한다.
+    """
     info = _tier_index(session).get(level_uuid)
     if info is None:
         info = _tier_rebuild(session).get(level_uuid)
     return info
 
 
-def tier_color(session, level_uuid: str):  # 하위호환
+def tier_color(session, level_uuid: str):
     info = tier_info(session, level_uuid)
     return info["c"] if info else None

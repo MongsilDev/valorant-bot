@@ -38,7 +38,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await interaction.response.send_message(
                 view=views.build_text_view("먼저 `/계정`에서 로그인해주세요."), ephemeral=True)
             return
-        await interaction.response.defer()  # 공개 응답 준비
+        await interaction.response.defer()
         cookies, ref = await db.load_cookies(uid)
         try:
             result = await session.fetch_store(cookies)
@@ -53,21 +53,20 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await interaction.followup.send(
                 view=views.build_text_view(f"상점 조회에 실패했어요: {e}"), ephemeral=True)
             return
-        if result.cookies:
-            await db.refresh_cookies(uid, result.cookies, ref)  # 회전된 쿠키 재저장 — 세션 수명 연장
+        await db.refresh_cookies(uid, result.cookies, ref)
         view = views.StoreView(interaction.user.display_name, result, interaction.user.id)
         view.message = await interaction.followup.send(embeds=view.embeds(), view=view)
 
     @tree.command(name="맵추첨", description="발로란트 맵 랜덤 추첨")
     async def map_roulette(interaction: discord.Interaction):
-        await interaction.response.defer()  # 맵 목록 조회(캐시 미스 시 API 1회) 시간 확보
+        await interaction.response.defer()
         maps = await session.fetch_maps()
         if not maps:
             await interaction.followup.send(
                 view=views.build_text_view("맵 목록을 불러오지 못했어요. 잠시 후 다시 시도해주세요."))
             return
         view = views.MapRouletteView(maps)
-        view.message = await interaction.followup.send(embed=views.map_spin_embed(), wait=True)
+        view.message = await interaction.followup.send(embed=views.map_spin_embed())
         await view.spin()
 
     @tree.command(name="팀추첨", description="음성채널 인원으로 5대5 내전 팀 밸런스 배정")
@@ -81,7 +80,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await interaction.response.send_message(
                 view=views.build_text_view("음성채널에 들어가서 사용해주세요."), ephemeral=True)
             return
-        members = [m for m in voice.channel.members if not m.bot]  # 봇 계정 제외
+        members = [m for m in voice.channel.members if not m.bot]
         if len(members) < teams.ROSTER:
             await interaction.response.send_message(
                 view=views.build_text_view(
@@ -89,18 +88,16 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 ephemeral=True)
             return
         if len(members) > teams.ROSTER:
-            if len(members) > views.SELECT_MAX:  # 제외 UI가 감당 못 하는 규모
+            if len(members) > views.SELECT_MAX:
                 await interaction.response.send_message(
                     view=views.build_text_view(
                         f"음성채널 인원이 너무 많아요({views.SELECT_MAX}명 초과)."
                         " 인원을 줄이고 다시 시도해주세요."),
                     ephemeral=True)
                 return
-            # 초과 인원은 제외 선택 UI로 10명을 맞춘 뒤 배정.
             await interaction.response.send_message(
                 view=views.TeamPickView(members), ephemeral=True)
             return
-        # 정확히 10명 — 티어 검증(1회) 후 바로 배정.
         players, meta, missing = views.resolve_roster(members)
         if missing:
             await interaction.response.send_message(
@@ -128,14 +125,12 @@ async def _send_account(interaction: discord.Interaction, db):
         return
     except session.StoreError:
         info = session.AccountInfo()  # 일시 오류면 요약 없이 기본 연동 화면
-    if info.cookies:
-        await db.refresh_cookies(uid, info.cookies, ref)  # 회전된 쿠키 재저장 — 세션 수명 연장
+    await db.refresh_cookies(uid, info.cookies, ref)
     view = _account_logged_in_view(db, await db.updated_at(uid), info)
     await interaction.followup.send(view=view, ephemeral=True)
 
 
 def _account_view(body, btn: discord.ui.Button) -> discord.ui.LayoutView:
-    # 계정 카드 공통 틀: 본문 컴포넌트 + 액션 버튼 하나.
     view = discord.ui.LayoutView(timeout=180)
     view.add_item(discord.ui.Container(
         body,
@@ -168,7 +163,8 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
         await interaction.response.edit_message(
             view=views.build_text_view("로그아웃됐어요. `/계정`으로 다시 로그인할 수 있어요."))
         if cookies:
-            await session.riot_logout(cookies)  # 응답 후라 지연 무해 — 서버측 세션도 종료
+            # 응답을 먼저 보낸 뒤 호출한다. Riot 왕복이 3초 인터랙션 응답 한도를 넘길 수 있다.
+            await session.riot_logout(cookies)
 
     btn.callback = on_logout
     who = info.riot_id or "연동됨"
@@ -202,7 +198,7 @@ async def _do_login(interaction: discord.Interaction, db):
             break  # QR 세션 만료/무효 = 진짜 종료
         except Exception as e:
             print("[valorant-bot] 폴링 일시 오류(재시도):", e, flush=True)
-            continue  # 일시 네트워크 오류는 다음 틱에 재시도(만료로 오인 금지)
+            continue  # 만료로 오인 금지
         if token:
             break
 

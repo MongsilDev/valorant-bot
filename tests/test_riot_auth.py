@@ -74,10 +74,10 @@ def test_fetch_shard_cluster_fallback_when_pas_fails():
 
 def test_cookie_roundtrip_and_legacy():
     import httpx
-    from src.riot_auth import load_cookies, dump_cookies
+    from src.riot_auth import load_cookies, dump_cookies, legacy_cookies
 
     s = httpx.Client()
-    load_cookies(s, "LEGACY")  # 레거시 문자열 = ssid 단독으로 복원
+    load_cookies(s, legacy_cookies("LEGACY"))
     s.cookies.set("tdid", "TD", domain="auth.riotgames.com")
     s.cookies.set("other", "X", domain="example.com")  # riot 외 도메인은 저장 제외
     out = dump_cookies(s)
@@ -107,7 +107,7 @@ def test_reauth_returns_rotated_cookies():
                            "https://playvalorant.com/opt_in#access_token=AT&id_token=IDT"}
             return R()
 
-    t = reauth(_S(), "OLD")
+    t = reauth(_S(), [{"name": "ssid", "value": "OLD", "domain": "auth.riotgames.com"}])
     assert t.access_token == "AT" and t.id_token == "IDT"
-    assert t.ssid == "NEW"  # 옛 값이 아니라 회전된 값
+    # 옛 값이 아니라 회전된 값이 실려온다
     assert [c["value"] for c in t.cookies if c["name"] == "ssid"] == ["NEW"]

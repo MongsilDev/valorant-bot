@@ -52,10 +52,8 @@ def parse_bundles(data: dict) -> list[BundleData]:
 
 
 def _parse_one_bundle(b: dict) -> BundleData | None:
-    """번들 하나. 데이터에셋ID + 총 원가/할인가/할인율/구성수 + 구성 아이템 상세."""
     if not b.get("DataAssetID"):
         return None
-    # 구성 아이템 상세: Items[].Item.{ItemTypeID,ItemID,Amount} + 개별 원가/할인가.
     items = []
     for it in (b.get("Items") or []):
         ref = (it.get("Item") or {}) if isinstance(it, dict) else {}
@@ -81,8 +79,7 @@ def _parse_one_bundle(b: dict) -> BundleData | None:
 
 
 def parse_accessory(data: dict):
-    """장식(AccessoryStore). (list[AccessoryItem], 남은초).
-    Rewards가 비어있는 이상 offer는 건너뛴다."""
+    """장식(AccessoryStore). (list[AccessoryItem], 남은초)."""
     ac = data.get("AccessoryStore")
     if not ac:
         return [], 0
@@ -102,7 +99,6 @@ def parse_accessory(data: dict):
 
 
 def _pd_headers(tokens: TokenSet, client_version: str) -> dict:
-    """pd.{shard} 엔드포인트 공용 인증 헤더."""
     return {
         "Authorization": f"Bearer {tokens.access_token}",
         "X-Riot-Entitlements-JWT": tokens.entitlements_token,
@@ -122,7 +118,6 @@ def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
 
 
 def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:
-    """지갑 잔액: VP / KC."""
     r = session.get(f"https://pd.{shard}.a.pvp.net/store/v1/wallet/{puuid}",
                     headers=_pd_headers(tokens, client_version))
     r.raise_for_status()

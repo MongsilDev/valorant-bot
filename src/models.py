@@ -22,7 +22,7 @@ class NightOffer(BaseModel):
 
 
 class BundleItem(BaseModel):
-    type_id: str     # ItemTypeID
+    type_id: str
     item_id: str     # ItemID
     amount: int      # 수량
     base: int        # 개별 원가(VP)
@@ -36,12 +36,12 @@ class BundleData(BaseModel):
     disc: int        # 총 할인가(VP)
     pct: int         # 할인율(%)
     remaining: int   # 만료까지 남은 초
-    items: list[BundleItem] = []  # 구성 아이템 상세 (개수는 len(items))
+    items: list[BundleItem] = []
 
 
 class AccessoryItem(BaseModel):
-    type_id: str     # ItemTypeID
-    item_id: str     # ItemID
+    type_id: str
+    item_id: str
     kc: int          # 가격(킹덤 크레딧)
 
 

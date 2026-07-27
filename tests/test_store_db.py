@@ -58,8 +58,8 @@ def test_save_overwrites(tmp_path):
     asyncio.run(go())
 
 
-def test_legacy_ssid_row_loads_as_string(tmp_path):
-    # 과거 형식(ssid 단독 문자열) 행도 읽혀야 한다 — 다음 저장 때 새 형식으로 승격.
+def test_legacy_ssid_row_is_promoted_on_read(tmp_path):
+    # 과거 형식(ssid 단독 문자열) 행은 읽는 즉시 쿠키 목록으로 승격된다.
     path = str(tmp_path / "acc.db")
     key = Fernet.generate_key().decode()
     db = StoreDB(path, key)
@@ -74,7 +74,10 @@ def test_legacy_ssid_row_loads_as_string(tmp_path):
     conn.commit()
 
     async def check():
-        assert await db.load_cookies(5) == ("LEGACY_SSID", legacy)
+        cookies, ref = await db.load_cookies(5)
+        assert cookies == [{"name": "ssid", "value": "LEGACY_SSID",
+                            "domain": "auth.riotgames.com"}]
+        assert ref == legacy
 
     asyncio.run(check())
 

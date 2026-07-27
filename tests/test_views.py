@@ -101,21 +101,41 @@ def test_store_view_only_daily_when_others_absent():
     assert v.embeds()[0].title == "몽실"                    # display_name 폴백
 
 
+class _Msg:
+    """전송된 메시지 스텁. setter가 채널에서 편집 핸들을 얻는다."""
+
+    def __init__(self, edits):
+        self.id = 1
+        self.channel = _Chan(edits)
+
+
+class _Chan:
+    def __init__(self, edits):
+        self._edits = edits
+
+    def get_partial_message(self, mid):
+        return _Handle(self._edits)
+
+
+class _Handle:
+    def __init__(self, edits):
+        self._edits = edits
+
+    async def edit(self, **kw):
+        self._edits.append(kw)
+
+
 def test_map_roulette_spin(monkeypatch):
     import asyncio
     maps = [{"name": "어센트", "icon": "http://i/a"}, {"name": "서밋", "icon": "http://i/s"}]
     v = views.MapRouletteView(maps)
     edits = []
 
-    class _Msg:
-        async def edit(self, **kw):
-            edits.append(kw)
-
     async def _nosleep(_):
         pass
 
     monkeypatch.setattr(views.asyncio, "sleep", _nosleep)
-    v.message = _Msg()
+    v.message = _Msg(edits)
     asyncio.run(v.spin())
     assert len(edits) == 3                       # 룰렛 프레임 2(맵 2개) + 결과 1
     assert all(e["view"] is None for e in edits[:-1])  # 연출 중 버튼 숨김
@@ -128,10 +148,39 @@ def test_map_roulette_spin(monkeypatch):
     assert final["embed"].title.startswith("🎲 ")
     assert final["embed"].image.url in ("http://i/a", "http://i/s")  # 와이드 배너
     assert [c.label for c in v.children] == ["다시 뽑기"]
-    # 재추첨: 직전 결과 맵은 후보에서 제외 — 맵 2개면 반드시 다른 맵.
+    # 재추첨: 이미 나온 맵은 후보에서 제외 — 맵 2개면 반드시 다른 맵.
     first = v.last
     asyncio.run(v.spin())
     assert v.last != first
+
+
+def test_view_timeouts():
+    # 맵추첨만 1시간(한 판 30~40분 뒤 재추첨), 상점·팀추첨은 기본 10분.
+    maps = [{"name": "어센트", "icon": ""}]
+    assert views.MapRouletteView(maps).timeout == 3600
+    store = views.StoreView("몽실", StoreResult(skins=[], reset_unix=1, riot_id=""), owner_id=7)
+    assert store.timeout == 600
+
+
+def test_map_reroll_no_animation_and_cumulative_exclusion():
+    import asyncio
+    maps = [{"name": "어센트", "icon": ""}, {"name": "서밋", "icon": ""},
+            {"name": "펄", "icon": ""}]
+    v = views.MapRouletteView(maps)
+    edits = []
+
+    v.message = _Msg(edits)
+    # 무연출 spin: 프레임 없이 결과 편집 1회.
+    asyncio.run(v.spin(animate=False))
+    assert len(edits) == 1 and edits[0]["view"] is v
+    # 누적 제외: 메시지에서 나온 맵은 다시 안 나옴 — 3회면 3맵 전부 소진.
+    asyncio.run(v.spin(animate=False))
+    asyncio.run(v.spin(animate=False))
+    assert v.drawn == {"어센트", "서밋", "펄"}
+    # 소진 후 리셋: 직전 맵 연속만 막고 다시 순환.
+    prev = v.last
+    asyncio.run(v.spin(animate=False))
+    assert v.last != prev
 
 
 def test_text_view_is_layoutview():

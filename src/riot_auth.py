@@ -32,10 +32,12 @@ def _id_token_from_uri(uri: str) -> str:
 _AUTH_DOMAIN = "auth.riotgames.com"
 
 
-def load_cookies(session, cookies) -> None:
-    """저장된 인증 쿠키를 세션에 복원. 문자열이면 레거시(ssid 단독) 형식."""
-    if isinstance(cookies, str):
-        cookies = [{"name": "ssid", "value": cookies, "domain": _AUTH_DOMAIN}]
+def legacy_cookies(ssid: str) -> list:
+    """옛 저장 형식(ssid 문자열)을 쿠키 목록으로 승격."""
+    return [{"name": "ssid", "value": ssid, "domain": _AUTH_DOMAIN}]
+
+
+def load_cookies(session, cookies: list) -> None:
     for c in cookies:
         session.cookies.set(c["name"], c["value"], domain=c.get("domain") or _AUTH_DOMAIN)
 
@@ -55,8 +57,7 @@ def _ssid_of(session) -> str:
 
 
 def reauth(session, cookies) -> TokenSet:
-    # 인증 쿠키 기반 재인증: GET /authorize → 303 리다이렉트 Location fragment에 access_token + id_token.
-    # Riot이 응답마다 쿠키를 회전(재발급)하므로 갱신된 쿠키를 돌려줘 호출부가 재저장(수명 연장)한다.
+    # Riot은 응답마다 쿠키를 회전 재발급하므로 반환 TokenSet에 갱신본을 실어 보낸다.
     load_cookies(session, cookies)
     params = {
         "client_id": "play-valorant-web-prod",
@@ -70,7 +71,7 @@ def reauth(session, cookies) -> TokenSet:
     if "access_token" not in loc:
         raise ValueError(f"reauth 실패(쿠키 만료/무효?): status={r.status_code} loc={loc[:120]}")
     return TokenSet(access_token=_token_from_uri(loc), id_token=_id_token_from_uri(loc),
-                    ssid=_ssid_of(session), cookies=dump_cookies(session))
+                    cookies=dump_cookies(session))
 
 
 def fetch_entitlements(session, access_token: str) -> str:
@@ -94,7 +95,7 @@ _REGION_TO_SHARD = {
     "na": "na", "latam": "na", "br": "na",
     "eu": "eu", "ap": "ap", "kr": "kr",
 }
-# cluster(dat.c) 접미사 숫자를 떼고 region으로 — PAS까지 실패했을 때의 최후 폴백.
+# PAS까지 실패했을 때의 최후 폴백.
 _CLUSTER_TO_REGION = {"ap1": "ap", "kr1": "kr", "na1": "na", "na2": "na",
                       "eu1": "eu", "eu2": "eu", "br1": "br", "latam1": "latam", "pbe1": "na"}
 
@@ -118,8 +119,8 @@ def _pas_region(session, access_token: str, id_token: str) -> str:
 def fetch_shard(session, access_token: str, id_token: str = "") -> str:
     """storefront shard 도출. 토큰 dat.r → PAS affinity → cluster 추론 순.
 
-    일부 계정은 access_token의 dat에 region('r')이 없어(cluster 'c'만 존재) 예전엔 무조건
-    'na'로 폴백돼 엉뚱한 지역의 (빈) 상점·잔액을 조회했다. 그런 계정은 PAS로 실제 지역을 확정한다.
+    일부 계정은 access_token의 dat에 region('r')이 없고 cluster('c')만 있다.
+    그런 계정은 PAS로 실제 지역을 확정해야 엉뚱한 지역의 빈 상점을 조회하지 않는다.
     """
     dat = _decode_jwt_payload(access_token).get("dat", {})
     region = str(dat.get("r", "")).lower()
@@ -128,7 +129,7 @@ def fetch_shard(session, access_token: str, id_token: str = "") -> str:
             region = _pas_region(session, access_token, id_token)
         except Exception as e:
             print("[valorant-bot] PAS 지역 조회 실패:", e, flush=True)
-    if not region:  # dat.r·PAS 모두 실패 → cluster 접미사로 추론
+    if not region:
         region = _CLUSTER_TO_REGION.get(str(dat.get("c", "")).lower(), "")
     return _REGION_TO_SHARD.get(region, region or "na")
 
@@ -137,8 +138,7 @@ def fetch_shard(session, access_token: str, id_token: str = "") -> str:
 # 출처: Riot Client의 login-with-QR 플로우 (riot-auth-manager 리버싱).
 
 def create_qr_login(session, country_code: str = "ko-KR") -> dict:
-    """QR 로그인 세션 생성. suuid/cluster/timestamp + qr_url + sdk_sid 반환.
-    이후 poll은 반드시 같은 session(쿠키 공유)으로."""
+    """QR 로그인 세션 생성. 이후 poll은 반드시 같은 session(쿠키 공유)으로."""
     sdk_sid = str(_uuid.uuid4())
     language = country_code.replace("-", "_")
     base = {
@@ -150,7 +150,6 @@ def create_qr_login(session, country_code: str = "ko-KR") -> dict:
     # warmup: auth 컨텍스트 확립
     session.get("https://auth.riotgames.com/.well-known/openid-configuration",
                 headers={**base, "User-Agent": _UA_RSO_AUTH})
-    # QR 로그인 세션 생성
     r = session.post(
         "https://authenticate.riotgames.com/api/v1/login",
         headers={**base, "User-Agent": _UA_AUTHENTICATOR, "Content-Type": "application/json"},
@@ -224,7 +223,7 @@ def exchange_login_token(login_token: str) -> TokenSet:
 
 def login_via_qr(session, country_code: str = "ko-KR", qr_url_file: str = None,
                  timeout: int = 180) -> TokenSet:
-    """QR 로그인 전체: 세션 생성 → QR 표시 → 폴링 → 토큰 교환. TokenSet(access_token, ssid)."""
+    """QR 로그인 전체: 세션 생성 → QR 표시 → 폴링 → 토큰 교환."""
     import qrcode
     info = create_qr_login(session, country_code)
     if qr_url_file:

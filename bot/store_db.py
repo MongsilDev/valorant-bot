@@ -5,12 +5,14 @@ import time
 import aiosqlite
 from cryptography.fernet import Fernet
 
+from src import riot_auth
+
 
 class StoreDB:
     """discord_user_id → Fernet 암호화된 인증 쿠키 저장.
 
-    값은 [{name,value,domain}] JSON. 과거 형식(ssid 단독 문자열) 행도 읽을 수 있고,
-    다음 저장 때 새 형식으로 자연 승격된다. (컬럼명 ssid_enc는 마이그레이션 회피용 유지)
+    값은 [{name,value,domain}] JSON. ssid 단독 문자열이 든 행도 읽히며,
+    다음 저장 때 JSON으로 승격된다.
     """
 
     def __init__(self, path: str, key: str):
@@ -26,8 +28,11 @@ class StoreDB:
                 "ssid_enc BLOB NOT NULL, updated_at TEXT NOT NULL)")
             await db.commit()
 
+    def _enc(self, cookies: list) -> bytes:
+        return self._fernet.encrypt(json.dumps(cookies).encode())
+
     async def save_cookies(self, uid: int, cookies: list):
-        enc = self._fernet.encrypt(json.dumps(cookies).encode())
+        enc = self._enc(cookies)
         ts = time.strftime("%Y-%m-%d")
         async with aiosqlite.connect(self._path) as db:
             await db.execute(
@@ -38,9 +43,14 @@ class StoreDB:
             await db.commit()
 
     async def refresh_cookies(self, uid: int, cookies: list, ref: bytes):
-        """회전된 쿠키 재저장. 읽었을 때의 암호문(ref)과 아직 일치할 때만 갱신(CAS) —
-        연동일(updated_at)을 보존하고, 조회 도중의 로그아웃·재로그인 결과를 덮어쓰지 않는다."""
-        enc = self._fernet.encrypt(json.dumps(cookies).encode())
+        """읽었을 때의 암호문(ref)과 아직 일치할 때만 갱신하는 CAS.
+
+        조회가 수십 초 걸리는 사이 사용자가 로그아웃하거나 다른 계정으로
+        재로그인할 수 있어, 무조건 UPDATE하면 그 결과를 덮어쓴다.
+        """
+        if not cookies:
+            return
+        enc = self._enc(cookies)
         async with aiosqlite.connect(self._path) as db:
             await db.execute(
                 "UPDATE accounts SET ssid_enc=? WHERE discord_user_id=? AND ssid_enc=?",
@@ -59,8 +69,10 @@ class StoreDB:
         try:
             data = json.loads(raw)
         except ValueError:
-            return raw, row[0]  # 레거시: ssid 단독 문자열
-        return (data if isinstance(data, list) else raw), row[0]
+            data = None
+        if not isinstance(data, list):
+            data = riot_auth.legacy_cookies(raw)
+        return data, row[0]
 
     async def delete(self, uid: int):
         async with aiosqlite.connect(self._path) as db:
