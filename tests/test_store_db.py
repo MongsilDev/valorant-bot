@@ -1,5 +1,7 @@
 import asyncio
+import os
 import sqlite3
+import stat
 
 from cryptography.fernet import Fernet
 
@@ -43,6 +45,13 @@ def test_cookies_stored_encrypted(tmp_path):
     raw = sqlite3.connect(path).execute(
         "SELECT ssid_enc FROM accounts WHERE discord_user_id=7").fetchone()[0]
     assert b"SECRET_SSID" not in raw
+
+
+def test_init_restricts_file_mode(tmp_path):
+    path = str(tmp_path / "acc.db")
+    db = StoreDB(path, Fernet.generate_key().decode())
+    asyncio.run(db.init())
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 def test_save_overwrites(tmp_path):

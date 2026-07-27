@@ -27,6 +27,7 @@ class StoreDB:
                 "discord_user_id INTEGER PRIMARY KEY, "
                 "ssid_enc BLOB NOT NULL, updated_at TEXT NOT NULL)")
             await db.commit()
+        os.chmod(self._path, 0o600)
 
     def _enc(self, cookies: list) -> bytes:
         return self._fernet.encrypt(json.dumps(cookies).encode())
