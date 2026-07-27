@@ -8,8 +8,7 @@ from src.models import SkinMeta
 
 _CACHE_DIR = ".cache"
 DEFAULT_LANG = "ko-KR"
-# /상점은 유저별 스레드로 돌지만 캐시 파일은 전 유저 공유 — 동시 truncate+write 시 파일이 깨진다.
-# 조회하므로, 캐시 쓰기는 반드시 원자적이어야 한다(동시 truncate+write → 파일 손상 → 이후 전원 크래시).
+# /상점은 유저별 스레드로 돌고 캐시는 전 유저 공유다.
 _CACHE_LOCK = threading.Lock()
 
 
@@ -50,11 +49,11 @@ def client_version(session) -> str:
     return v
 
 
-_MAPS_CACHE = {}  # lang -> {"v": maps, "t": time} — 맵 목록도 패치 때만 바뀜 → 버전과 같은 TTL
+_MAPS_CACHE = {}  # lang -> {"v": maps, "t": time}, 맵 목록도 패치 때만 바뀜 → 버전과 같은 TTL
 
 
 def cached_maps(lang: str = DEFAULT_LANG):
-    """TTL 유효한 맵 목록 캐시. 미스면 None — 호출부가 세션 생성 없이 히트를 먼저 확인할 수 있게."""
+    """TTL 유효한 맵 목록 캐시. 미스면 None을 준다(호출부가 세션 생성 전에 히트를 확인할 수 있게)."""
     c = _MAPS_CACHE.get(lang)
     if c and time.time() - c["t"] < _VERSION_TTL:
         return c["v"]
@@ -90,7 +89,7 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
         return parse_skinlevel(json.load(open(cpath)))
     r = session.get(f"https://valorant-api.com/v1/weapons/skinlevels/{uuid}",
                     params={"language": lang})
-    # 비200(신규스킨 404·레이트리밋 429·5xx)이나 스키마 이상 시 폴백 + 캐시 안 함(에러응답 오염 방지).
+    # 신규 스킨 404 등 실패 응답을 캐시하면 영구 오염이라 폴백만 준다.
     if r.status_code != 200:
         return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
     data = r.json()
@@ -128,9 +127,9 @@ def _va_meta(session, path: str, uuid: str, lang: str):
 
 
 def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
-    """이름·아이콘은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지).
+    """이름, 아이콘은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지).
 
-    resolver가 None이면 캐시하지 않는다 — 일시 실패(404·429)의 폴백값이 영구 캐시되는 오염 방지.
+    resolver가 None이면 캐시하지 않는다: 일시 실패(404, 429)의 폴백값이 영구 캐시되는 오염 방지.
     """
     os.makedirs(_CACHE_DIR, exist_ok=True)
     cp = os.path.join(_CACHE_DIR, f"meta_{lang}_{uuid}.json")
@@ -145,7 +144,7 @@ def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
 
 
 def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
-    """장식/번들 아이템 → (이름, 아이콘). 실패 시 (UUID앞8, "") — 캐시 안 함."""
+    """장식/번들 아이템 → (이름, 아이콘). 실패 시 (UUID앞8, ""), 캐시 안 함."""
     def _resolve():
         ep = _ITEM_ENDPOINTS.get(type_id)
         if not ep:
@@ -160,7 +159,7 @@ def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
 
 
 def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG):
-    """번들 → (이름, 아이콘). 실패 시 ("번들", "") — 캐시 안 함."""
+    """번들 → (이름, 아이콘). 실패 시 ("번들", ""), 캐시 안 함."""
     return _cached_meta(session, data_asset_id, lang,
                         lambda: _va_meta(session, "bundles", data_asset_id, lang),
                         ("번들", ""))
@@ -203,7 +202,7 @@ def _tier_index(session) -> dict:
     global _TIER_MEMO, _TIER_BUILT_AT
     if _TIER_MEMO is not None:
         return _TIER_MEMO
-    # 동시 /상점 시 이중 빌드(4회 중복 네트워크)·동시 파일쓰기 방지 — 락 안에서 double-check.
+    # 동시 /상점 시 이중 빌드(4회 중복 네트워크), 동시 파일쓰기 방지, 락 안에서 double-check.
     with _CACHE_LOCK:
         if _TIER_MEMO is not None:
             return _TIER_MEMO
@@ -223,7 +222,7 @@ def _tier_index(session) -> dict:
 def _tier_rebuild(session) -> dict:
     """미스(신규 패치 스킨) 시 인덱스 재빌드. 쿨다운(_VERSION_TTL)으로 무의미한 반복 방지.
 
-    실패해도 기존 인덱스를 반환 — 티어색은 장식 요소라 상점 조회를 죽이면 안 됨.
+    실패해도 기존 인덱스를 반환: 티어색은 장식 요소라 상점 조회를 죽이면 안 됨.
     """
     global _TIER_MEMO, _TIER_BUILT_AT
     with _CACHE_LOCK:

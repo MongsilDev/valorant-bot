@@ -1,7 +1,6 @@
-"""5대5 내전 팀 밸런스 — 디스코드 티어 역할 기반(발로농장 전용).
+"""5대5 내전 팀 밸런스. 발로농장 서버 전용.
 
-티어는 서버의 발로란트 랭크 역할(아이언~레디언트)에서 읽는다. Riot API가 아닌
-디스코드 역할이 단일 출처이므로 역할명→가중치 매핑을 여기서 하드코딩한다.
+티어는 Riot API가 아니라 디스코드 랭크 역할이 단일 출처라 매핑을 하드코딩한다.
 """
 import itertools
 import random
@@ -21,7 +20,7 @@ TIER_WEIGHTS = {
 TEAM_SIZE = 5
 ROSTER = TEAM_SIZE * 2
 
-# 배정 결과를 이동시킬 음성채널 이름(서버 전용).
+# 이 이름의 음성채널이 서버에 있어야 이동된다.
 VC_ATTACK = "내전 공격팀"
 VC_DEFENSE = "내전 수비팀"
 
@@ -39,8 +38,8 @@ def tier_of(role_names):
 def balance(players, exclude=None, rng=random):
     """티어합 차가 최소인 5:5 분할을 무작위로 하나 고른다.
 
-    players: [(id, weight), ...] — 정확히 ROSTER(10)명.
-    exclude: 직전 분할(첫 side의 frozenset) — 재배정 시 같은 조합 회피.
+    players: [(id, weight), ...], 정확히 ROSTER(10)명.
+    exclude: 직전 분할(첫 side의 frozenset), 재배정 시 같은 조합 회피.
     반환: (side_a, side_b). side_a는 항상 players[0]을 포함(대칭 중복 제거 → 재배정
     제외가 일관). 어느 쪽이 공격인지는 호출부에서 코인플립으로 정한다.
     """

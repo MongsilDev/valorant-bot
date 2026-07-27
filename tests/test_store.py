@@ -61,7 +61,7 @@ def test_parse_bundles_normal_with_items():
 
 
 def test_parse_bundles_multiple():
-    # 동시 운영 번들 2개 — 각각 파싱되고 만료시간 개별 유지.
+    # 동시 운영 번들 2개: 각각 파싱되고 만료시간 개별 유지.
     data = {"FeaturedBundle": {"Bundles": [
         _bundle_payload("B1", remaining=10800), _bundle_payload("B2", remaining=99999)]}}
     bs = parse_bundles(data)

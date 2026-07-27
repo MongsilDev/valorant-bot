@@ -11,9 +11,7 @@ from bot.commands import setup_commands
 from bot.store_db import StoreDB
 from src import store
 
-# discord.py 로깅을 LoggingIntegration이 자동 수집한다. 일시적 네트워크 예외는
-# discord.py가 client.run()에서 로깅을 세팅하므로 LoggingIntegration이 미처리 명령/이벤트
-# 예외(ERROR)를 자동 수집한다. 일시적 네트워크 예외는 재시도되므로 노이즈로 보내지 않는다.
+# discord.py 로깅을 LoggingIntegration이 자동 수집한다. 재시도되는 네트워크 예외는 뺀다.
 _NOISE_EXC_NAMES = (
     "TimeoutException", "ConnectTimeout", "ReadTimeout", "PoolTimeout",
     "ConnectError", "ReadError", "RemoteProtocolError",
@@ -73,8 +71,7 @@ def run():
         traces_sample_rate=0.1,
         environment="production",
         before_send=_sentry_before_send,
-        # 스택 로컬변수 수집 금지 — 명령 핸들러 로컬에 복호화된 인증 쿠키가 살아 있어
-        # 미처리 예외 한 번이면 Sentry로 평문 유출된다(기본 스크러버는 'cookies'를 안 지움).
+        # 핸들러 지역변수에 복호화된 인증 쿠키가 살아 있다. 기본 스크러버는 안 지운다.
         include_local_variables=False,
     )
     token = os.environ["DISCORD_TOKEN"]
@@ -82,7 +79,7 @@ def run():
     guild_id = os.environ.get("GUILD_ID")
 
     intents = discord.Intents.default()
-    intents.members = True  # /팀추첨: 음성채널 멤버 목록·역할 조회(Server Members Intent 필요)
+    intents.members = True  # /팀추첨: 음성채널 멤버 목록, 역할 조회(Server Members Intent 필요)
     client = discord.Client(intents=intents)
     tree = app_commands.CommandTree(client)
     db = StoreDB("data/accounts.db", key)

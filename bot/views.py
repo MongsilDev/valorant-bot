@@ -47,7 +47,7 @@ def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
 
 
 def build_header_embed(display_name: str, result, reset_unix: int) -> discord.Embed:
-    # 상단 고정: 닉네임 + 잔액. 시각은 보고 있는 상점(구역)의 만료(<t:t>=시각, <t:R>=남음).
+    # 시각은 보고 있는 구역의 만료. <t:t>=시각, <t:R>=남음.
     who = result.riot_id or display_name
     time_line = f"<t:{reset_unix}:R> | <t:{reset_unix}:t>\n" if reset_unix else ""
     e = discord.Embed(
@@ -75,18 +75,17 @@ def _night_embeds(result) -> list:
 
 
 def _bundle_embeds(b) -> list:
-    # 번들 하나(BundleInfo)의 요약 + 구성 아이템 카드.
     vp = vp_label()
     # 번들 아이템은 티어가 없어 브랜드색으로 통일.
     summary = _discount_line(vp, b.disc, b.base, b.pct)
     if b.more:
         summary += f"\n외 {b.more}종"
     out = [_card(summary, title=f"번들 {b.name}", colour=VALORANT_RED, icon=b.icon)]
-    # 구성 아이템 상세 — session이 표시 상한(8종)까지만 담아줌. 헤더(1)+요약(1)+8 = embed 10 한도.
+    # session이 표시 상한(8종)까지만 담아줌. 헤더(1)+요약(1)+8 = embed 10 한도.
     for it in b.items:
         name = it.name + (f" x{it.amount}" if it.amount > 1 else "")  # x2는 묶음 가격
         if it.disc < it.base:
-            # disc=0(100% 할인·증정)도 할인 라인으로 — falsy 취급 금지.
+            # disc=0(100% 할인, 증정)도 할인 라인으로, falsy 취급 금지.
             price = _discount_line(vp, it.disc, it.base, it.pct)
         else:
             price = f"{vp} {(it.base or it.disc):,}"  # base 누락 데이터는 disc라도 표시
@@ -100,7 +99,7 @@ def _accessory_embeds(result) -> list:
             for a in result.accessory]
 
 
-# 상점 구역 정의(표 주도): (key, 라벨, result의 아이템 속성, result의 만료 속성, embed 빌더, 항상 노출).
+# 상점 구역 정의: (key, 라벨, result의 아이템 속성, result의 만료 속성, embed 빌더, 항상 노출).
 # 번들은 동시 운영 개수가 가변이라 StoreView.__init__에서 같은 형태의 섹션으로 동적 등록된다.
 _SECTIONS = [
     ("daily",     "오늘의 상점", "skins",        "reset_unix",      _daily_embeds,     True),
@@ -219,7 +218,7 @@ def map_result_embed(m: dict) -> discord.Embed:
 
 
 class _RouletteView(_ExpiringView):
-    """룰렛 연출 공통 베이스 — 재진입 가드 + 프레임 편집 루프.
+    """룰렛 연출 공통 베이스. 재진입 가드와 프레임 편집 루프를 맡는다.
 
     서브클래스는 _choreograph()에서 (프레임 embed들, 결과 embed)만 만든다.
     편집 예산(프레임 + 결과 = 5회/5초 이내)과 self.message 편집은 여기서 관리한다.
@@ -229,8 +228,8 @@ class _RouletteView(_ExpiringView):
 
     def __init__(self):
         super().__init__()
-        self.last = None        # 직전 결과 — 재추첨 시 제외(의미는 서브클래스가 정의)
-        self._spinning = False  # 재진입 가드 — 동시 클릭 시 편집 교차·편집 예산 초과 방지
+        self.last = None        # 직전 결과: 재추첨 시 제외(의미는 서브클래스가 정의)
+        self._spinning = False  # 재진입 가드: 동시 클릭 시 편집 교차, 편집 예산 초과 방지
 
     async def spin(self, animate: bool = True):
         if self._spinning:
@@ -257,7 +256,7 @@ class _RouletteView(_ExpiringView):
 
 
 class MapRouletteView(_RouletteView):
-    """맵 랜덤 추첨 — 첫 추첨만 룰렛 연출, 다시 뽑기는 누구나·즉시 결과."""
+    """맵 랜덤 추첨. 첫 추첨만 룰렛 연출을 보여주고, 다시 뽑기는 누구나 가능."""
 
     TIMEOUT = 3600           # 한 판(30~40분) 끝나고 다음 맵을 뽑는 식으로 쓰인다
     REROLL_ANIMATES = False
@@ -265,7 +264,7 @@ class MapRouletteView(_RouletteView):
     def __init__(self, maps: list):
         super().__init__()
         self.maps = maps
-        self.drawn = set()  # 이 메시지에서 이미 나온 맵 — 전부 소진되면 리셋
+        self.drawn = set()  # 이 메시지에서 이미 나온 맵
 
     def _choreograph(self, animate: bool = True):
         # 다 소진되면 리셋하되 직전 맵 연속은 막는다.
@@ -310,7 +309,6 @@ def resolve_roster(members: list):
 
     players=[(id, weight)], meta={id:(표시이름, 티어명)}, missing=[티어 없는 표시이름].
     missing이 비어야 배정 가능.
-    호출부가 티어를 다시 계산하지 않게 한다.
     """
     players, meta, missing = [], {}, []
     for m in members:
@@ -330,18 +328,17 @@ def missing_tier_message(missing: list) -> str:
 
 
 async def launch_draft(message, players: list, meta: dict, guild):
-    """검증된 players/meta로 공개 message에 팀 배정 연출을 시작한다."""
     view = TeamDraftView(players, meta, guild)
     view.message = message
     await view.spin()
 
 
 class TeamDraftView(_RouletteView):
-    """음성채널 인원 5:5 밸런스 배정 — 셔플 연출 후 공개, 재배정·통화방 이동은 누구나."""
+    """음성채널 인원 5:5 밸런스 배정. 재배정과 통화방 이동은 누구나 가능."""
 
     def __init__(self, players: list, meta: dict, guild):
         super().__init__()
-        self.players = players       # [(id, weight)] — 정확히 10명
+        self.players = players       # [(id, weight)], 정확히 10명
         self.meta = meta             # id -> (표시이름, 티어명)
         self.guild = guild
         self.attack = []             # 배정된 공격팀 id
@@ -365,7 +362,7 @@ class TeamDraftView(_RouletteView):
     def _choreograph(self, animate: bool = True):
         a, b = teams.balance(self.players, exclude=self.last)  # a는 players[0] 포함(canonical)
         self.last = frozenset(a)
-        # 공/수는 코인플립(밸런스와 무관, canonical 정체성은 self.last로 유지).
+        # 공/수는 코인플립. 밸런스와 무관하고 canonical은 self.last로 유지.
         self.attack, self.defense = (a, b) if random.random() < 0.5 else (b, a)
         ids = [p[0] for p in self.players]
         frames = []
@@ -381,7 +378,7 @@ class TeamDraftView(_RouletteView):
     @discord.ui.button(label="통화방 이동", emoji="🔀", style=discord.ButtonStyle.success)
     async def move(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
-        # 버튼 클릭 메시지(정규 Message)로 재앵커 — followup(웹훅) 앵커는 15분 만료라
+        # followup 앵커는 15분 만료라 버튼 클릭 메시지로 재앵커.
         self.message = interaction.message
         atk = discord.utils.get(self.guild.voice_channels, name=teams.VC_ATTACK)
         dfn = discord.utils.get(self.guild.voice_channels, name=teams.VC_DEFENSE)
@@ -397,7 +394,7 @@ class TeamDraftView(_RouletteView):
                     failed.append(self.meta[i][0])       # 캐시에 없음(방 이탈 등)
                 else:
                     jobs.append((i, m.move_to(ch)))
-        # 이동은 서로 독립 — 동시 실행(discord.py가 rate-limit 버킷을 알아서 페이싱).
+        # 이동은 서로 독립: 동시 실행(discord.py가 rate-limit 버킷을 알아서 페이싱).
         results = await asyncio.gather(*(c for _, c in jobs), return_exceptions=True)
         failed += [self.meta[i][0] for (i, _), r in zip(jobs, results)
                    if isinstance(r, Exception)]
@@ -446,8 +443,7 @@ class TeamPickView(discord.ui.View):
                 missing_tier_message(missing), ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none())
             return
-        # 버튼 콜백 예외는 명령의 @tree.error가 못 잡으므로 직접 알린다. 공개 메시지를 먼저
-        # 보내 실패 시 '시작됨' 허위 표시를 피하고, 예외는 재전파해 View.on_error가 로깅한다.
+        # 버튼 콜백 예외는 명령의 @tree.error가 못 잡으므로 직접 알린다.
         try:
             message = await interaction.channel.send(embed=team_spin_embed())
             await interaction.response.edit_message(content="✅ 팀 배정을 시작했어요.", view=None)

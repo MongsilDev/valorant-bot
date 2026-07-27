@@ -10,11 +10,11 @@ from src.models import TokenSet
 
 
 class SessionExpired(Exception):
-    """인증 쿠키 만료/무효 — 재로그인 필요."""
+    """인증 쿠키 만료/무효: 재로그인 필요."""
 
 
 class StoreError(Exception):
-    """세션 만료가 아닌 실패 — 상점·계정 조회, 토큰 교환 공통."""
+    """세션 만료가 아닌 실패. 상점과 계정 조회, 토큰 교환이 함께 쓴다."""
 
 
 @dataclass
@@ -52,9 +52,9 @@ class BundleInfo:
     base: int
     pct: int
     icon: str = ""
-    items: list = field(default_factory=list)  # BundleItemView (구성 상세, 표시 상한까지만)
-    more: int = 0        # 표시 상한을 넘어 생략된 구성 수 (0이면 전부 표시됨)
-    reset_unix: int = 0  # 번들별 만료(unix) — 동시 운영 번들마다 다를 수 있음
+    items: list = field(default_factory=list)  # BundleItemView, 표시 상한까지만
+    more: int = 0        # 표시 상한을 넘어 생략된 구성 수
+    reset_unix: int = 0  # 번들별 만료(unix)
 
 
 @dataclass
@@ -67,15 +67,15 @@ class Accessory:
 @dataclass
 class StoreResult:
     skins: list
-    reset_unix: int  # 초기화 시각(unix) — _reset_ts로 분 올림한 값
+    reset_unix: int  # 초기화 시각(unix)
     riot_id: str = ""
-    night_market: list = field(default_factory=list)  # NightSkin (야시장, 비활성 시 빈 리스트)
+    night_market: list = field(default_factory=list)   # NightSkin (야시장)
     bundles: list = field(default_factory=list)        # BundleInfo (동시 운영 번들 목록)
     accessory: list = field(default_factory=list)      # Accessory (장식)
     vp: int = 0                                        # 지갑 VP
     kc: int = 0                                        # 지갑 KC
-    card_icon: str = ""                                # 장착 플레이어 카드 아이콘(프로필 사진)
-    night_reset: int = 0                               # 야시장 만료(unix) — 상점마다 다름
+    card_icon: str = ""                                # 장착 플레이어 카드 아이콘
+    night_reset: int = 0                               # 야시장 만료(unix)
     accessory_reset: int = 0                           # 장식 만료(unix)
     cookies: list = field(default_factory=list)        # 재인증으로 회전된 최신 인증 쿠키(재저장용)
 
@@ -96,7 +96,7 @@ def render_qr_png(url: str) -> bytes:
 
 
 def _call(fn, *args):
-    # 병렬 호출용: 자체 세션 생성(httpx.Client는 스레드 동시사용 비안전) → 호출 → 정리.
+    # httpx.Client는 스레드 동시사용이 안전하지 않아 호출마다 새 세션.
     s2 = new_session()
     try:
         return fn(s2, *args)
@@ -121,7 +121,7 @@ def _reset_ts(rem: int) -> int:
 
 
 def _reauth(s, cookies):
-    """쿠키 재인증 → TokenSet(access_token·id_token·회전된 cookies). 실패는 곧 재로그인 필요."""
+    """쿠키 재인증 → TokenSet(access_token, id_token, 회전된 cookies). 실패는 곧 재로그인 필요."""
     try:
         return riot_auth.reauth(s, cookies)
     except Exception as e:
@@ -142,7 +142,7 @@ def _card_icon(s, t: TokenSet, puuid: str, shard: str, ver: str) -> str:
     return valapi.resolve_item(s, valapi.CARD_TYPE_ID, cid)[1]
 
 
-_MAX_BUNDLE_ITEMS = 8  # views 번들 카드 표시 상한과 일치 — 초과분은 렌더 안 되므로 해석 생략
+_MAX_BUNDLE_ITEMS = 8  # views 번들 카드 표시 상한과 일치: 초과분은 렌더 안 되므로 해석 생략
 
 
 def _fetch_store_sync(cookies) -> StoreResult:
@@ -169,7 +169,7 @@ def _fetch_store_with(s, cookies) -> StoreResult:
                 puuid = info["sub"]
             except KeyError as e:
                 raise SessionExpired(f"인증 응답 필드 없음(만료 추정): {e}")
-            # client_version은 서드파티(valorant-api) 조회 — 실패는 ssid 만료와 무관(StoreError).
+            # client_version은 서드파티(valorant-api) 조회: 실패는 ssid 만료와 무관(StoreError).
             ver = f_ver.result()
     except SessionExpired:
         raise
@@ -193,7 +193,7 @@ def _fetch_store_with(s, cookies) -> StoreResult:
     except Exception as e:
         raise StoreError(str(e))
 
-    # 선택 상점 — 각각 독립 best-effort (하나 실패해도 핵심·나머지 유지).
+    # 선택 상점은 각각 독립 best-effort.
     def _night():
         parsed = store.parse_night_market(raw)
         if not parsed:
@@ -235,7 +235,7 @@ def _fetch_store_with(s, cookies) -> StoreResult:
                  for x in acc_items]
         return items, rem
 
-    # 지갑·프로필은 파싱(raw)과 무관한 독립 호출 → 병렬로 던져두고 파싱 뒤 회수.
+    # 지갑, 프로필은 raw 파싱과 무관하니 겹쳐 실행한다.
     with cf.ThreadPoolExecutor(max_workers=2) as ex:
         f_wallet = ex.submit(_call, store.fetch_wallet, t, puuid, shard, ver)
         f_profile = ex.submit(_call, _card_icon, t, puuid, shard, ver)
@@ -263,8 +263,8 @@ async def fetch_store(cookies) -> StoreResult:
 def _fetch_account_sync(cookies) -> AccountInfo:
     """계정 요약: Riot ID + 서버(필수) + 프로필 카드(best-effort).
 
-    필수는 userinfo 하나뿐 — 카드에만 필요한 entitlements/버전/로드아웃 실패로
-    이미 확보 가능한 Riot ID·서버까지 버리지 않는다.
+    필수는 userinfo 하나뿐: 카드에만 필요한 entitlements/버전/로드아웃 실패로
+    이미 확보 가능한 Riot ID, 서버까지 버리지 않는다.
     """
     s = new_session()
     try:
@@ -302,12 +302,12 @@ async def fetch_account(cookies) -> AccountInfo:
 def _fetch_maps_sync() -> list:
     cached = valapi.cached_maps()
     if cached is not None:
-        return cached  # 캐시 히트면 세션 생성 없이 즉시
+        return cached
     s = new_session()
     try:
         return valapi.standard_maps(s)
     except Exception as e:
-        # 전송계층 예외(접속 불가 등)도 빈 리스트로 — commands의 안내 문구 경로를 태운다.
+        # 전송계층 예외(접속 불가 등)도 빈 리스트로: commands의 안내 문구 경로를 태운다.
         print("[valorant-bot] 맵 목록 조회 실패:", e, flush=True)
         return []
     finally:

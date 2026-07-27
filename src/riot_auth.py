@@ -7,7 +7,7 @@ import uuid as _uuid
 
 from src.models import TokenSet
 
-# Riot Client user-agent (QR/Identity 플로우는 rso-authenticator/rso-auth UA를 기대)
+# QR/Identity 플로우는 rso-authenticator, rso-auth UA를 기대한다
 _UA_AUTHENTICATOR = "RiotGamesApi/24.9.1.4445 rso-authenticator (Windows;10;;Professional, x64) riot_client/0"
 _UA_RSO_AUTH = "RiotGamesApi/24.9.1.4445 rso-auth (Windows;10;;Professional, x64) riot_client/0"
 _UA_RSO_AUTH2 = "RiotGamesApi/24.10.1.4471 rso-auth (Windows;10;;Professional, x64) riot_client/0"
@@ -44,7 +44,7 @@ def load_cookies(session, cookies: list) -> None:
 
 def dump_cookies(session) -> list:
     """세션의 riotgames.com 인증 쿠키 전체를 저장용으로 직렬화.
-    ssid 단독 재인증은 ~1주, 전체 쿠키(tdid·clid·csid 포함)는 ~3주 안정 — 전부 보관한다."""
+    ssid 단독 재인증은 1주 안팎, 전체 쿠키는 3주까지 안정적이라 전부 보관한다."""
     return [{"name": c.name, "value": c.value, "domain": c.domain}
             for c in session.cookies.jar if "riotgames.com" in (c.domain or "")]
 
@@ -52,7 +52,7 @@ def dump_cookies(session) -> list:
 def _ssid_of(session) -> str:
     try:
         return session.cookies.get("ssid") or ""
-    except Exception:  # 도메인 중복 등 CookieConflict — ssid는 cookies에 어차피 포함됨
+    except Exception:  # 같은 이름이 여러 도메인에 있으면 httpx가 CookieConflict를 던진다
         return ""
 
 
@@ -185,7 +185,7 @@ def poll_once(session, sdk_sid: str, country_code: str = "ko-KR") -> str | None:
 
 def poll_qr_login(session, sdk_sid: str, country_code: str = "ko-KR",
                   timeout: int = 180, interval: int = 2) -> str:
-    """폰 승인까지 폴링. 승인되면 login_token 반환. (CLI용 블로킹 래퍼)"""
+    """폰 승인까지 폴링하는 CLI용 블로킹 래퍼. login_token 반환."""
     deadline = time.time() + timeout
     while time.time() < deadline:
         token = poll_once(session, sdk_sid, country_code)
@@ -223,7 +223,6 @@ def exchange_login_token(login_token: str) -> TokenSet:
 
 def login_via_qr(session, country_code: str = "ko-KR", qr_url_file: str = None,
                  timeout: int = 180) -> TokenSet:
-    """QR 로그인 전체: 세션 생성 → QR 표시 → 폴링 → 토큰 교환."""
     import qrcode
     info = create_qr_login(session, country_code)
     if qr_url_file:

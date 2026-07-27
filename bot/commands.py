@@ -14,7 +14,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
     @tree.error
     async def on_command_error(interaction: discord.Interaction,
                                error: app_commands.AppCommandError):
-        # 미처리 명령 예외의 최종 방어선 — defer 후 조용히 죽어 '응답 없음'으로 끝나지 않게.
+        # defer 후 죽으면 사용자에게 '응답 없음'으로 남는다.
         print(f"[valorant-bot] 명령 오류({interaction.command and interaction.command.name}):",
               error, flush=True)
         sentry_sdk.capture_exception(error)
@@ -114,7 +114,7 @@ async def _send_account(interaction: discord.Interaction, db):
     if not await db.exists(uid):
         await interaction.response.send_message(view=_account_logged_out_view(db), ephemeral=True)
         return
-    # 연동 계정 요약(Riot ID·서버·프로필)은 재인증이 필요해 defer 후 조회.
+    # 연동 계정 요약(Riot ID, 서버, 프로필)은 재인증이 필요해 defer 후 조회.
     await interaction.response.defer(ephemeral=True)
     cookies, ref = await db.load_cookies(uid)
     try:

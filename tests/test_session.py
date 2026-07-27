@@ -75,14 +75,14 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert res.riot_id == "몽실#KR1"
     assert res.vp == 100 and res.kc == 200  # 지갑 잔액
     assert res.card_icon == "aicon"  # 장착 플레이어 카드 아이콘(resolve_item 경유)
-    # 야시장 — 이름·할인·티어색(스킨이므로 적용)
+    # 야시장: 이름, 할인, 티어색(스킨이므로 적용)
     assert res.night_market[0].name == "스킨-N1" and res.night_market[0].disc == 517
     assert res.night_market[0].tier_color == 0x112233
     # 번들 / 장식
     assert len(res.bundles) == 1
     b = res.bundles[0]
     assert b.name == "매치데이"
-    # 번들 구성 상세 — resolve_item으로 이름·아이콘 해석 + 수량/개별가 유지
+    # 번들 구성 상세: resolve_item으로 이름, 아이콘 해석 + 수량/개별가 유지
     assert len(b.items) == 1
     assert b.items[0].name == "스프레이" and b.items[0].icon == "aicon"
     assert b.items[0].amount == 2 and b.items[0].disc == 405
@@ -156,7 +156,7 @@ def test_exchange_returns_cookies(monkeypatch):
 
 
 def test_riot_logout_swallows_errors(monkeypatch):
-    # 서버측 로그아웃은 best-effort — 실패해도 예외가 밖으로 새지 않는다.
+    # 서버측 로그아웃은 best-effort: 실패해도 예외가 밖으로 새지 않는다.
     class _S:
         cookies = None
 
@@ -189,7 +189,7 @@ def test_exchange_without_ssid_raises(monkeypatch):
 
 
 def _core_stubs(monkeypatch):
-    """오늘의 상점(핵심)만 성공하는 최소 스텁 — 선택 상점 격리 테스트용."""
+    """오늘의 상점(핵심)만 성공하는 최소 스텁: 선택 상점 격리 테스트용."""
     monkeypatch.setattr(session, "new_session", lambda: _DummySession())
 
     class _RA:

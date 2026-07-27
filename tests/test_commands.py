@@ -18,7 +18,7 @@ class _Channel:
 
 
 class _Webhook:
-    """followup.send가 주는 WebhookMessage 흉내 — 토큰이 15분에 죽는 앵커."""
+    """followup.send가 주는 WebhookMessage 흉내: 토큰이 15분에 죽는 앵커."""
     id = 42
     channel = _Channel()
 

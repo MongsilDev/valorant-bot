@@ -37,7 +37,7 @@ def main():
     h, m = remaining // 3600, (remaining % 3600) // 60
     print(f"\n오늘의 상점 (갱신까지 {h}시간 {m}분)")
     for i, o in enumerate(offers, 1):
-        print(f"{i}. {valapi.resolve(s, o.skin_uuid).name:<26} — {o.cost_vp:>5} VP")
+        print(f"{i}. {valapi.resolve(s, o.skin_uuid).name:<26}  {o.cost_vp:>5} VP")
 
 
 if __name__ == "__main__":

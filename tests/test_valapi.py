@@ -115,7 +115,7 @@ def test_resolve_item_falls_back_when_no_display_name(tmp_path, monkeypatch):
     name, icon = valapi.resolve_item(
         sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "ABCDEFGH1", lang="ko-KR")
     assert name == "ABCDEFGH" and icon == ""
-    # 폴백은 영구 캐시하지 않음 — 다음 조회에서 재시도 가능해야 함(캐시 오염 방지).
+    # 폴백은 영구 캐시하지 않음: 다음 조회에서 재시도 가능해야 함(캐시 오염 방지).
     assert not (tmp_path / "meta_ko-KR_ABCDEFGH1.json").exists()
 
 

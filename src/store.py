@@ -67,7 +67,7 @@ def _parse_one_bundle(b: dict) -> BundleData | None:
             disc=int(it.get("DiscountedPrice") or 0),
             pct=round((it.get("DiscountPercent") or 0) * 100),
         ))
-    # 필드가 JSON null로 올 수 있음(레거시 단수 Bundle) → `or` 로 None·부재 모두 방어.
+    # 레거시 단수 Bundle은 필드가 JSON null로 올 수 있음.
     return BundleData(
         data_asset_id=b["DataAssetID"],
         base=int((b.get("TotalBaseCost") or {}).get(VP_UUID, 0)),
@@ -109,7 +109,7 @@ def _pd_headers(tokens: TokenSet, client_version: str) -> dict:
 
 def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
                          client_version: str) -> str:
-    """장착 플레이어 카드 UUID (발로란트 프로필 사진). 없으면 ""."""
+    """장착 플레이어 카드 UUID. 없으면 ""."""
     r = session.get(
         f"https://pd.{shard}.a.pvp.net/personalization/v2/players/{puuid}/playerloadout",
         headers=_pd_headers(tokens, client_version))
