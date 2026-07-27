@@ -18,7 +18,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         print(f"[valorant-bot] 명령 오류({interaction.command and interaction.command.name}):",
               error, flush=True)
         sentry_sdk.capture_exception(error)
-        msg = views.build_text_view("오류가 발생했어요. 잠시 후 다시 시도하세요.")
+        msg = views.build_text_view("오류가 발생했어요. 잠시 후 다시 시도해주세요.")
         try:
             if interaction.response.is_done():
                 await interaction.followup.send(view=msg, ephemeral=True)
@@ -36,7 +36,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         uid = interaction.user.id
         if not await db.exists(uid):
             await interaction.response.send_message(
-                view=views.build_text_view("먼저 `/계정`에서 로그인하세요."), ephemeral=True)
+                view=views.build_text_view("먼저 `/계정`에서 로그인해주세요."), ephemeral=True)
             return
         await interaction.response.defer()  # 공개 응답 준비
         cookies, ref = await db.load_cookies(uid)
@@ -45,13 +45,13 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.SessionExpired:
             await interaction.delete_original_response()
             await interaction.followup.send(
-                view=views.build_text_view("세션이 만료됐어요. `/계정`에서 다시 로그인하세요."),
+                view=views.build_text_view("세션이 만료됐어요. `/계정`에서 다시 로그인해주세요."),
                 ephemeral=True)
             return
         except session.StoreError as e:
             await interaction.delete_original_response()
             await interaction.followup.send(
-                view=views.build_text_view(f"상점 조회 실패: {e}"), ephemeral=True)
+                view=views.build_text_view(f"상점 조회에 실패했어요: {e}"), ephemeral=True)
             return
         if result.cookies:
             await db.refresh_cookies(uid, result.cookies, ref)  # 회전된 쿠키 재저장 — 세션 수명 연장
@@ -64,7 +64,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         maps = await session.fetch_maps()
         if not maps:
             await interaction.followup.send(
-                view=views.build_text_view("맵 목록을 불러오지 못했어요. 잠시 후 다시 시도하세요."))
+                view=views.build_text_view("맵 목록을 불러오지 못했어요. 잠시 후 다시 시도해주세요."))
             return
         view = views.MapRouletteView(maps)
         view.message = await interaction.followup.send(embed=views.map_spin_embed(), wait=True)
@@ -74,12 +74,12 @@ def setup_commands(tree: app_commands.CommandTree, db):
     async def team_draft(interaction: discord.Interaction):
         if interaction.guild is None:
             await interaction.response.send_message(
-                view=views.build_text_view("서버 음성채널에서 사용하세요."), ephemeral=True)
+                view=views.build_text_view("서버 음성채널에서 사용해주세요."), ephemeral=True)
             return
         voice = interaction.user.voice
         if not voice or not voice.channel:
             await interaction.response.send_message(
-                view=views.build_text_view("음성채널에 들어가서 사용하세요."), ephemeral=True)
+                view=views.build_text_view("음성채널에 들어가서 사용해주세요."), ephemeral=True)
             return
         members = [m for m in voice.channel.members if not m.bot]  # 봇 계정 제외
         if len(members) < teams.ROSTER:
@@ -93,7 +93,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 await interaction.response.send_message(
                     view=views.build_text_view(
                         f"음성채널 인원이 너무 많아요({views.SELECT_MAX}명 초과)."
-                        " 인원을 줄이고 다시 시도하세요."),
+                        " 인원을 줄이고 다시 시도해주세요."),
                     ephemeral=True)
                 return
             # 초과 인원은 제외 선택 UI로 10명을 맞춘 뒤 배정.
@@ -152,11 +152,11 @@ def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView
         await _do_login(interaction, db)
 
     btn.callback = on_login
-    status = ("상태: **세션 만료**\n다시 로그인하세요." if expired
+    status = ("상태: **세션 만료**\n다시 로그인해주세요." if expired
               else "상태: **미연동**\n\n로그인하면 `/상점`으로 오늘 상점을 조회할 수 있어요.")
     return _account_view(discord.ui.TextDisplay(
         f"## 👤 계정\n{status}\n"
-        "⚠️ 비공식 툴입니다. 본인 계정만 사용하고 자기 책임하에 이용하세요."), btn)
+        "⚠️ 비공식 툴이에요. 본인 계정만 자기 책임하에 사용해주세요."), btn)
 
 
 def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
@@ -208,10 +208,10 @@ async def _do_login(interaction: discord.Interaction, db):
 
     if not token:
         await interaction.edit_original_response(
-            view=views.build_text_view("❌ 만료됐어요. `/계정`에서 다시 시도하세요."), attachments=[])
+            view=views.build_text_view("❌ 만료됐어요. `/계정`에서 다시 시도해주세요."), attachments=[])
         return
 
     cookies = await session.exchange(token)
     await db.save_cookies(interaction.user.id, cookies)
     await interaction.edit_original_response(
-        view=views.build_text_view("✅ 로그인 완료! `/상점`으로 오늘 상점을 확인하세요."), attachments=[])
+        view=views.build_text_view("✅ 로그인 완료! `/상점`으로 오늘 상점을 확인해보세요."), attachments=[])

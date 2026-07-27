@@ -275,7 +275,7 @@ class MapRouletteView(_RouletteView):
 def build_login_view(deadline_unix: int) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
     view.add_item(ui.Container(
-        ui.TextDisplay("## 🔑 로그인\nRiot Mobile 앱으로 아래 QR을 스캔한 뒤 승인하세요."),
+        ui.TextDisplay("## 🔑 로그인\nRiot Mobile 앱으로 아래 QR을 스캔한 뒤 승인해주세요."),
         ui.MediaGallery(discord.MediaGalleryItem(media="attachment://qr.png")),
         ui.TextDisplay(f"⏳ <t:{deadline_unix}:R> 만료 전 승인"),
         accent_colour=VALORANT_RED,
@@ -314,7 +314,7 @@ def resolve_roster(members: list):
 
 def missing_tier_message(missing: list) -> str:
     return ("티어 역할이 없어서 배정할 수 없어요: " + ", ".join(missing)
-            + "\n티어 역할 받고 다시 시도하세요.")
+            + "\n티어 역할을 받고 다시 시도해주세요.")
 
 
 async def launch_draft(message, players: list, meta: dict, guild):
@@ -427,7 +427,7 @@ class TeamPickView(discord.ui.View):
         pool = [m for mid, m in self.members.items() if mid not in self.excluded]
         if len(pool) != teams.ROSTER:
             await interaction.response.send_message(
-                f"딱 {teams.ROSTER}명이어야 해요. 지금 {len(pool)}명이에요. 제외를 조정하세요.",
+                f"딱 {teams.ROSTER}명이어야 해요. 지금 {len(pool)}명이에요. 제외 인원을 조정해주세요.",
                 ephemeral=True)
             return
         players, meta, missing = resolve_roster(pool)
@@ -443,7 +443,7 @@ class TeamPickView(discord.ui.View):
             await interaction.response.edit_message(content="✅ 팀 배정을 시작했어요.", view=None)
             await launch_draft(message, players, meta, interaction.guild)
         except Exception:
-            notice = "배정을 시작하지 못했어요. 잠시 후 다시 시도하세요."
+            notice = "배정을 시작하지 못했어요. 잠시 후 다시 시도해주세요."
             if interaction.response.is_done():
                 await interaction.followup.send(notice, ephemeral=True)
             else:
