@@ -24,17 +24,4 @@ jobs:
           username: ${{ secrets.SSH_USERNAME }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           timeout: 60s
-          script: |
-            echo ${{ secrets.SUDO_PASSWORD }} | /usr/bin/sudo -S /usr/local/bin/docker exec python bash -c '
-              set -e
-              mkdir -p ~/.ssh
-              cp /docker/.ssh/id_ed25519* ~/.ssh/
-              chmod 600 ~/.ssh/id_ed25519
-              grep -qs github.com ~/.ssh/known_hosts || ssh-keyscan github.com >> ~/.ssh/known_hosts
-              cd /docker/valorant-bot
-              git config --global --get-all safe.directory | grep -qx /docker/valorant-bot || git config --global --add safe.directory /docker/valorant-bot
-              git fetch origin main
-              git reset --hard origin/main
-              pip install -r requirements.txt -q
-              pmc restart valorant-bot
-            '
+          script: ignored-by-forced-command
