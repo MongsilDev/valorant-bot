@@ -6,6 +6,7 @@ class TokenSet(BaseModel):
     entitlements_token: str = ""
     id_token: str = ""     # reauth 시 발급 — shard 도출용 PAS 조회에 필요
     ssid: str = ""
+    cookies: list = []     # 인증 쿠키 전체({name,value,domain}) — ssid 단독보다 재인증 수명이 길다
 
 
 class Offer(BaseModel):

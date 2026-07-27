@@ -70,3 +70,44 @@ def test_fetch_shard_cluster_fallback_when_pas_fails():
     # dat.r 없고 PAS 실패(500) → cluster 접미사로 추론 (ap1 → ap). na 무조건 폴백 회귀 방지.
     access = _jwt({"dat": {"c": "ap1"}})
     assert fetch_shard(_ShardSess(pas_region=None), access, "idtok") == "ap"
+
+
+def test_cookie_roundtrip_and_legacy():
+    import httpx
+    from src.riot_auth import load_cookies, dump_cookies
+
+    s = httpx.Client()
+    load_cookies(s, "LEGACY")  # 레거시 문자열 = ssid 단독으로 복원
+    s.cookies.set("tdid", "TD", domain="auth.riotgames.com")
+    s.cookies.set("other", "X", domain="example.com")  # riot 외 도메인은 저장 제외
+    out = dump_cookies(s)
+    assert {c["name"] for c in out} == {"ssid", "tdid"}
+    assert [c["value"] for c in out if c["name"] == "ssid"] == ["LEGACY"]
+
+    s2 = httpx.Client()
+    load_cookies(s2, out)  # dict 목록 재복원
+    assert s2.cookies.get("ssid", domain="auth.riotgames.com") == "LEGACY"
+
+
+def test_reauth_returns_rotated_cookies():
+    import httpx
+    from src.riot_auth import reauth
+
+    class _S:
+        def __init__(self):
+            self.cookies = httpx.Cookies()
+
+        def get(self, url, params=None, follow_redirects=True):
+            # Riot이 응답에서 ssid를 회전 재발급하는 상황 재현
+            self.cookies.set("ssid", "NEW", domain="auth.riotgames.com")
+
+            class R:
+                status_code = 303
+                headers = {"location":
+                           "https://playvalorant.com/opt_in#access_token=AT&id_token=IDT"}
+            return R()
+
+    t = reauth(_S(), "OLD")
+    assert t.access_token == "AT" and t.id_token == "IDT"
+    assert t.ssid == "NEW"  # 옛 값이 아니라 회전된 값
+    assert [c["value"] for c in t.cookies if c["name"] == "ssid"] == ["NEW"]

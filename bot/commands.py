@@ -39,9 +39,9 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 view=views.build_text_view("먼저 `/계정`에서 로그인하세요."), ephemeral=True)
             return
         await interaction.response.defer()  # 공개 응답 준비
-        ssid = await db.load_ssid(uid)
+        cookies, ref = await db.load_cookies(uid)
         try:
-            result = await session.fetch_store(ssid)
+            result = await session.fetch_store(cookies)
         except session.SessionExpired:
             await interaction.delete_original_response()
             await interaction.followup.send(
@@ -53,6 +53,8 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await interaction.followup.send(
                 view=views.build_text_view(f"상점 조회 실패: {e}"), ephemeral=True)
             return
+        if result.cookies:
+            await db.refresh_cookies(uid, result.cookies, ref)  # 회전된 쿠키 재저장 — 세션 수명 연장
         view = views.StoreView(interaction.user.display_name, result, interaction.user.id)
         view.message = await interaction.followup.send(embeds=view.embeds(), view=view)
 
@@ -117,15 +119,17 @@ async def _send_account(interaction: discord.Interaction, db):
         return
     # 연동 계정 요약(Riot ID·서버·프로필)은 재인증이 필요해 defer 후 조회.
     await interaction.response.defer(ephemeral=True)
-    ssid = await db.load_ssid(uid)
+    cookies, ref = await db.load_cookies(uid)
     try:
-        info = await session.fetch_account(ssid)
+        info = await session.fetch_account(cookies)
     except session.SessionExpired:
         await interaction.followup.send(view=_account_logged_out_view(db, expired=True),
                                         ephemeral=True)
         return
     except session.StoreError:
         info = session.AccountInfo()  # 일시 오류면 요약 없이 기본 연동 화면
+    if info.cookies:
+        await db.refresh_cookies(uid, info.cookies, ref)  # 회전된 쿠키 재저장 — 세션 수명 연장
     view = _account_logged_in_view(db, await db.updated_at(uid), info)
     await interaction.followup.send(view=view, ephemeral=True)
 
@@ -159,9 +163,12 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
     btn = discord.ui.Button(label="로그아웃", emoji="🚪", style=discord.ButtonStyle.danger)
 
     async def on_logout(interaction: discord.Interaction):
+        cookies, _ = await db.load_cookies(interaction.user.id)
         await db.delete(interaction.user.id)
         await interaction.response.edit_message(
             view=views.build_text_view("로그아웃됐어요. `/계정`으로 다시 로그인할 수 있어요."))
+        if cookies:
+            await session.riot_logout(cookies)  # 응답 후라 지연 무해 — 서버측 세션도 종료
 
     btn.callback = on_logout
     who = info.riot_id or "연동됨"
@@ -204,7 +211,7 @@ async def _do_login(interaction: discord.Interaction, db):
             view=views.build_text_view("❌ 만료됐어요. `/계정`에서 다시 시도하세요."), attachments=[])
         return
 
-    ssid = await session.exchange(token)
-    await db.save_ssid(interaction.user.id, ssid)
+    cookies = await session.exchange(token)
+    await db.save_cookies(interaction.user.id, cookies)
     await interaction.edit_original_response(
         view=views.build_text_view("✅ 로그인 완료! `/상점`으로 오늘 상점을 확인하세요."), attachments=[])

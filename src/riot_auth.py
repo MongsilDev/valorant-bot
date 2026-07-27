@@ -29,9 +29,35 @@ def _id_token_from_uri(uri: str) -> str:
     return m.group(1) if m else ""
 
 
-def reauth(session, ssid: str) -> TokenSet:
-    # ssid 쿠키 기반 재인증: GET /authorize → 303 리다이렉트 Location fragment에 access_token + id_token
-    session.cookies.set("ssid", ssid, domain="auth.riotgames.com")
+_AUTH_DOMAIN = "auth.riotgames.com"
+
+
+def load_cookies(session, cookies) -> None:
+    """저장된 인증 쿠키를 세션에 복원. 문자열이면 레거시(ssid 단독) 형식."""
+    if isinstance(cookies, str):
+        cookies = [{"name": "ssid", "value": cookies, "domain": _AUTH_DOMAIN}]
+    for c in cookies:
+        session.cookies.set(c["name"], c["value"], domain=c.get("domain") or _AUTH_DOMAIN)
+
+
+def dump_cookies(session) -> list:
+    """세션의 riotgames.com 인증 쿠키 전체를 저장용으로 직렬화.
+    ssid 단독 재인증은 ~1주, 전체 쿠키(tdid·clid·csid 포함)는 ~3주 안정 — 전부 보관한다."""
+    return [{"name": c.name, "value": c.value, "domain": c.domain}
+            for c in session.cookies.jar if "riotgames.com" in (c.domain or "")]
+
+
+def _ssid_of(session) -> str:
+    try:
+        return session.cookies.get("ssid") or ""
+    except Exception:  # 도메인 중복 등 CookieConflict — ssid는 cookies에 어차피 포함됨
+        return ""
+
+
+def reauth(session, cookies) -> TokenSet:
+    # 인증 쿠키 기반 재인증: GET /authorize → 303 리다이렉트 Location fragment에 access_token + id_token.
+    # Riot이 응답마다 쿠키를 회전(재발급)하므로 갱신된 쿠키를 돌려줘 호출부가 재저장(수명 연장)한다.
+    load_cookies(session, cookies)
     params = {
         "client_id": "play-valorant-web-prod",
         "nonce": "1",
@@ -42,8 +68,9 @@ def reauth(session, ssid: str) -> TokenSet:
     r = session.get("https://auth.riotgames.com/authorize", params=params, follow_redirects=False)
     loc = r.headers.get("location", "")
     if "access_token" not in loc:
-        raise ValueError(f"reauth 실패(ssid 만료/무효?): status={r.status_code} loc={loc[:120]}")
-    return TokenSet(access_token=_token_from_uri(loc), id_token=_id_token_from_uri(loc), ssid=ssid)
+        raise ValueError(f"reauth 실패(쿠키 만료/무효?): status={r.status_code} loc={loc[:120]}")
+    return TokenSet(access_token=_token_from_uri(loc), id_token=_id_token_from_uri(loc),
+                    ssid=_ssid_of(session), cookies=dump_cookies(session))
 
 
 def fetch_entitlements(session, access_token: str) -> str:
@@ -128,7 +155,7 @@ def create_qr_login(session, country_code: str = "ko-KR") -> dict:
         "https://authenticate.riotgames.com/api/v1/login",
         headers={**base, "User-Agent": _UA_AUTHENTICATOR, "Content-Type": "application/json"},
         json={"client_id": "riot-client", "language": language, "platform": "windows",
-              "remember": False, "type": "auth", "qrcode": {}},
+              "remember": True, "type": "auth", "qrcode": {}},  # remember 없으면 세션이 24시간에 끊긴다
     )
     d = r.json()
     cluster, suuid, ts = d.get("cluster"), d.get("suuid"), d.get("timestamp")
@@ -170,7 +197,7 @@ def poll_qr_login(session, sdk_sid: str, country_code: str = "ko-KR",
 
 
 def exchange_login_token(login_token: str) -> TokenSet:
-    """login_token → access_token + ssid (fresh 세션)."""
+    """login_token → access_token + 인증 쿠키 전체 (fresh 세션)."""
     from src.http import new_session
     s = new_session()
     sdk_sid = str(_uuid.uuid4())
@@ -179,7 +206,7 @@ def exchange_login_token(login_token: str) -> TokenSet:
             "traceparent": _trace()}
     r1 = s.post("https://auth.riotgames.com/api/v1/login-token", headers=base,
                 json={"authentication_type": None, "code_verifier": "",
-                      "login_token": login_token, "persist_login": False})
+                      "login_token": login_token, "persist_login": True})
     if r1.status_code != 204:
         raise RuntimeError(f"login-token 제출 실패: {r1.status_code} {r1.text[:120]}")
     r2 = s.post("https://auth.riotgames.com/api/v1/authorization", headers=base,
@@ -191,12 +218,8 @@ def exchange_login_token(login_token: str) -> TokenSet:
     if r2.status_code != 200:
         raise RuntimeError(f"authorization 실패: {r2.status_code} {r2.text[:120]}")
     uri = r2.json()["response"]["parameters"]["uri"]
-    ssid = ""
-    try:
-        ssid = s.cookies.get("ssid") or ""
-    except Exception:
-        ssid = ""
-    return TokenSet(access_token=_token_from_uri(uri), ssid=ssid)
+    return TokenSet(access_token=_token_from_uri(uri), ssid=_ssid_of(s),
+                    cookies=dump_cookies(s))
 
 
 def login_via_qr(session, country_code: str = "ko-KR", qr_url_file: str = None,

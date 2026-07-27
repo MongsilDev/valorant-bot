@@ -12,7 +12,7 @@ VALORANT 오늘의 상점을 Discord에서 조회하는 봇. Riot 계정을 QR�
 
 ## 동작 방식
 
-QR 로그인으로 받은 ssid를 Fernet으로 암호화해 SQLite에 보관하고, 조회할 때마다 ssid로 재인증해 Riot 비공식 스토어 API에서 스토어프론트와 지갑을 읽는다. 야시장, 번들, 장식, 지갑 조회는 각각 독립적으로 처리해 하나가 실패해도 나머지는 표시한다.
+QR 로그인으로 받은 인증 쿠키를 Fernet으로 암호화해 SQLite에 보관하고, 조회할 때마다 쿠키로 재인증해 Riot 비공식 스토어 API에서 스토어프론트와 지갑을 읽는다. 재인증할 때마다 Riot이 재발급한 쿠키를 다시 저장해 세션을 계속 연장한다. 야시장, 번들, 장식, 지갑 조회는 각각 독립적으로 처리해 하나가 실패해도 나머지는 표시한다.
 
 ## 실행
 
@@ -29,6 +29,6 @@ python main_bot.py
 | 키 | 설명 |
 |---|---|
 | DISCORD_TOKEN | Discord 봇 토큰 |
-| FERNET_KEY | ssid 암호화 키. `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 로 생성 |
+| FERNET_KEY | 인증 쿠키 암호화 키. `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` 로 생성 |
 | GUILD_ID | 선택. 지정하면 해당 서버에 슬래시 명령을 즉시 동기화 |
 | SENTRY_DSN | 선택. 지정하면 오류를 Sentry로 전송 |

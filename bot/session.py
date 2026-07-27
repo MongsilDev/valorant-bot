@@ -10,7 +10,7 @@ from src.models import TokenSet
 
 
 class SessionExpired(Exception):
-    """ssid 만료/무효 — 재로그인 필요."""
+    """인증 쿠키 만료/무효 — 재로그인 필요."""
 
 
 class StoreError(Exception):
@@ -77,6 +77,7 @@ class StoreResult:
     card_icon: str = ""                                # 장착 플레이어 카드 아이콘(프로필 사진)
     night_reset: int = 0                               # 야시장 만료(unix) — 상점마다 다름
     accessory_reset: int = 0                           # 장식 만료(unix)
+    cookies: list = field(default_factory=list)        # 재인증으로 회전된 최신 인증 쿠키(재저장용)
 
 
 @dataclass
@@ -84,6 +85,7 @@ class AccountInfo:
     riot_id: str = ""    # 게임네임#태그
     shard: str = ""      # 서버(kr/ap/na/eu)
     card_icon: str = ""  # 장착 플레이어 카드 아이콘
+    cookies: list = field(default_factory=list)  # 재인증으로 회전된 최신 인증 쿠키(재저장용)
 
 
 def render_qr_png(url: str) -> bytes:
@@ -119,10 +121,10 @@ def _reset_ts(rem: int) -> int:
     return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
 
 
-def _reauth(s, ssid: str):
-    """ssid 재인증 → TokenSet(access_token·id_token). 실패는 곧 재로그인 필요."""
+def _reauth(s, cookies):
+    """쿠키 재인증 → TokenSet(access_token·id_token·회전된 cookies). 실패는 곧 재로그인 필요."""
     try:
-        return riot_auth.reauth(s, ssid)
+        return riot_auth.reauth(s, cookies)
     except Exception as e:
         raise SessionExpired(str(e))
 
@@ -144,16 +146,16 @@ def _card_icon(s, t: TokenSet, puuid: str, shard: str, ver: str) -> str:
 _MAX_BUNDLE_ITEMS = 8  # views 번들 카드 표시 상한과 일치 — 초과분은 렌더 안 되므로 해석 생략
 
 
-def _fetch_store_sync(ssid: str) -> StoreResult:
+def _fetch_store_sync(cookies) -> StoreResult:
     s = new_session()
     try:
-        return _fetch_store_with(s, ssid)
+        return _fetch_store_with(s, cookies)
     finally:
         s.close()
 
 
-def _fetch_store_with(s, ssid: str) -> StoreResult:
-    reauthed = _reauth(s, ssid)
+def _fetch_store_with(s, cookies) -> StoreResult:
+    reauthed = _reauth(s, cookies)
     access = reauthed.access_token
 
     # 인증 3종 병렬(userinfo/entitlements/client_version).
@@ -252,14 +254,15 @@ def _fetch_store_with(s, ssid: str) -> StoreResult:
                        night_market=night, bundles=bundles, accessory=accessory,
                        vp=vp, kc=kc, card_icon=card_icon,
                        night_reset=_reset_ts(night_rem),
-                       accessory_reset=_reset_ts(acc_rem))
+                       accessory_reset=_reset_ts(acc_rem),
+                       cookies=reauthed.cookies)
 
 
-async def fetch_store(ssid: str) -> StoreResult:
-    return await asyncio.to_thread(_fetch_store_sync, ssid)
+async def fetch_store(cookies) -> StoreResult:
+    return await asyncio.to_thread(_fetch_store_sync, cookies)
 
 
-def _fetch_account_sync(ssid: str) -> AccountInfo:
+def _fetch_account_sync(cookies) -> AccountInfo:
     """계정 요약: Riot ID + 서버(필수) + 프로필 카드(best-effort).
 
     필수는 userinfo 하나뿐 — 카드에만 필요한 entitlements/버전/로드아웃 실패로
@@ -267,7 +270,7 @@ def _fetch_account_sync(ssid: str) -> AccountInfo:
     """
     s = new_session()
     try:
-        reauthed = _reauth(s, ssid)
+        reauthed = _reauth(s, cookies)
         access = reauthed.access_token
         try:
             info = riot_auth.fetch_userinfo(s, access)
@@ -288,13 +291,14 @@ def _fetch_account_sync(ssid: str) -> AccountInfo:
             return _card_icon(s, t, puuid, shard, ver)
 
         return AccountInfo(riot_id=_riot_id(info), shard=shard,
-                           card_icon=_safe("프로필", _card, ""))
+                           card_icon=_safe("프로필", _card, ""),
+                           cookies=reauthed.cookies)
     finally:
         s.close()
 
 
-async def fetch_account(ssid: str) -> AccountInfo:
-    return await asyncio.to_thread(_fetch_account_sync, ssid)
+async def fetch_account(cookies) -> AccountInfo:
+    return await asyncio.to_thread(_fetch_account_sync, cookies)
 
 
 def _fetch_maps_sync() -> list:
@@ -332,12 +336,29 @@ async def poll_login(session_obj, sdk_sid: str):
     return await asyncio.to_thread(riot_auth.poll_once, session_obj, sdk_sid)
 
 
-def _exchange_sync(login_token: str) -> str:
+def _riot_logout_sync(cookies) -> None:
+    """Riot 서버측 세션 종료(best-effort). persist 세션은 자연 만료가 없어
+    로컬 행 삭제만으로는 자격증명이 서버에 살아남는다. 실패는 무해라 삼킨다."""
+    s = new_session()
+    try:
+        riot_auth.load_cookies(s, cookies)
+        s.get("https://auth.riotgames.com/logout")
+    except Exception as e:
+        print("[valorant-bot] Riot 세션 종료 실패(무시):", e, flush=True)
+    finally:
+        s.close()
+
+
+async def riot_logout(cookies) -> None:
+    await asyncio.to_thread(_riot_logout_sync, cookies)
+
+
+def _exchange_sync(login_token: str) -> list:
     ts = riot_auth.exchange_login_token(login_token)
     if not ts.ssid:
         raise StoreError("ssid 획득 실패")
-    return ts.ssid
+    return ts.cookies
 
 
-async def exchange(login_token: str) -> str:
+async def exchange(login_token: str) -> list:
     return await asyncio.to_thread(_exchange_sync, login_token)

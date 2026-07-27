@@ -20,9 +20,10 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     monkeypatch.setattr(session, "new_session", lambda: _DummySession())
 
     class _RA:
-        def reauth(self, s, ssid):
+        def reauth(self, s, cookies):
             from src.models import TokenSet
-            return TokenSet(access_token="AT")
+            return TokenSet(access_token="AT",
+                            cookies=[{"name": "ssid", "value": "ROT", "domain": "auth.riotgames.com"}])
 
         fetch_userinfo = staticmethod(
             lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
@@ -92,6 +93,8 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert b.reset_unix == 11820       # 1000+10800
     assert res.accessory_reset == 15420  # 1000+14400
     assert len({res.reset_unix, res.night_reset, b.reset_unix, res.accessory_reset}) == 4
+    # 재인증으로 회전된 쿠키가 재저장용으로 결과에 실려온다
+    assert res.cookies[0]["value"] == "ROT"
 
 
 def test_fetch_account_summary(monkeypatch):
@@ -103,9 +106,10 @@ def test_fetch_account_summary(monkeypatch):
     monkeypatch.setattr(session, "new_session", lambda: _S())
 
     class _RA:
-        def reauth(self, s, ssid):
+        def reauth(self, s, cookies):
             from src.models import TokenSet
-            return TokenSet(access_token="AT")
+            return TokenSet(access_token="AT",
+                            cookies=[{"name": "ssid", "value": "ROT", "domain": "auth.riotgames.com"}])
         fetch_userinfo = staticmethod(
             lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
@@ -124,18 +128,64 @@ def test_fetch_account_summary(monkeypatch):
     monkeypatch.setattr(session, "valapi", _VA())
     a = asyncio.run(session.fetch_account("SSID"))
     assert a.riot_id == "몽실#KR1" and a.shard == "kr" and a.card_icon == "cicon"
+    assert a.cookies[0]["value"] == "ROT"  # 회전 쿠키 전달
 
 
 def test_fetch_store_reauth_fail_raises(monkeypatch):
     monkeypatch.setattr(session, "new_session", lambda: _DummySession())
 
     class _RA:
-        def reauth(self, s, ssid):
+        def reauth(self, s, cookies):
             raise ValueError("expired")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
     with pytest.raises(session.SessionExpired):
         asyncio.run(session.fetch_store("SSID"))
+
+
+def test_exchange_returns_cookies(monkeypatch):
+    from src.models import TokenSet
+
+    class _RA:
+        exchange_login_token = staticmethod(lambda tok: TokenSet(
+            access_token="AT", ssid="S",
+            cookies=[{"name": "ssid", "value": "S", "domain": "d"}]))
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+    assert asyncio.run(session.exchange("LT"))[0]["value"] == "S"
+
+
+def test_riot_logout_swallows_errors(monkeypatch):
+    # 서버측 로그아웃은 best-effort — 실패해도 예외가 밖으로 새지 않는다.
+    class _S:
+        cookies = None
+
+        def get(self, url):
+            raise RuntimeError("down")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(session, "new_session", lambda: _S())
+
+    class _RA:
+        @staticmethod
+        def load_cookies(s, cookies):
+            pass
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+    asyncio.run(session.riot_logout("SSID"))  # 예외 없이 통과하면 성공
+
+
+def test_exchange_without_ssid_raises(monkeypatch):
+    from src.models import TokenSet
+
+    class _RA:
+        exchange_login_token = staticmethod(lambda tok: TokenSet(access_token="AT"))
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+    with pytest.raises(session.StoreError):
+        asyncio.run(session.exchange("LT"))
 
 
 def _core_stubs(monkeypatch):

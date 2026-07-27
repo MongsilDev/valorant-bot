@@ -77,6 +77,9 @@ def run():
         traces_sample_rate=0.1,
         environment="production",
         before_send=_sentry_before_send,
+        # 스택 로컬변수 수집 금지 — 명령 핸들러 로컬에 복호화된 인증 쿠키가 살아 있어
+        # 미처리 예외 한 번이면 Sentry로 평문 유출된다(기본 스크러버는 'cookies'를 안 지움).
+        include_local_variables=False,
     )
     token = os.environ["DISCORD_TOKEN"]
     key = os.environ["FERNET_KEY"]

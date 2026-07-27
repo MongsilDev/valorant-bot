@@ -5,6 +5,9 @@ from cryptography.fernet import Fernet
 
 from bot.store_db import StoreDB
 
+_CK = [{"name": "ssid", "value": "SECRET_SSID", "domain": "auth.riotgames.com"},
+       {"name": "tdid", "value": "TD", "domain": "auth.riotgames.com"}]
+
 
 def _db(tmp_path):
     return StoreDB(str(tmp_path / "acc.db"), Fernet.generate_key().decode())
@@ -16,29 +19,30 @@ def test_roundtrip_and_delete(tmp_path):
     async def go():
         await db.init()
         assert await db.exists(1) is False
-        await db.save_ssid(1, "SECRET_SSID")
+        await db.save_cookies(1, _CK)
         assert await db.exists(1) is True
-        assert await db.load_ssid(1) == "SECRET_SSID"
+        cookies, ref = await db.load_cookies(1)
+        assert cookies == _CK and ref is not None
         assert await db.updated_at(1) is not None
         await db.delete(1)
         assert await db.exists(1) is False
-        assert await db.load_ssid(1) is None
+        assert await db.load_cookies(1) == (None, None)
 
     asyncio.run(go())
 
 
-def test_ssid_stored_encrypted(tmp_path):
+def test_cookies_stored_encrypted(tmp_path):
     path = str(tmp_path / "acc.db")
     db = StoreDB(path, Fernet.generate_key().decode())
 
     async def go():
         await db.init()
-        await db.save_ssid(7, "PLAINTEXT_SSID")
+        await db.save_cookies(7, _CK)
 
     asyncio.run(go())
     raw = sqlite3.connect(path).execute(
         "SELECT ssid_enc FROM accounts WHERE discord_user_id=7").fetchone()[0]
-    assert b"PLAINTEXT_SSID" not in raw
+    assert b"SECRET_SSID" not in raw
 
 
 def test_save_overwrites(tmp_path):
@@ -46,8 +50,60 @@ def test_save_overwrites(tmp_path):
 
     async def go():
         await db.init()
-        await db.save_ssid(1, "A")
-        await db.save_ssid(1, "B")
-        assert await db.load_ssid(1) == "B"
+        await db.save_cookies(1, [{"name": "ssid", "value": "A", "domain": "d"}])
+        await db.save_cookies(1, [{"name": "ssid", "value": "B", "domain": "d"}])
+        cookies, _ = await db.load_cookies(1)
+        assert cookies[0]["value"] == "B"
 
     asyncio.run(go())
+
+
+def test_legacy_ssid_row_loads_as_string(tmp_path):
+    # 과거 형식(ssid 단독 문자열) 행도 읽혀야 한다 — 다음 저장 때 새 형식으로 승격.
+    path = str(tmp_path / "acc.db")
+    key = Fernet.generate_key().decode()
+    db = StoreDB(path, key)
+
+    async def go():
+        await db.init()
+
+    asyncio.run(go())
+    legacy = Fernet(key.encode()).encrypt(b"LEGACY_SSID")
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO accounts VALUES(?,?,?)", (5, legacy, "2026-07-24"))
+    conn.commit()
+
+    async def check():
+        assert await db.load_cookies(5) == ("LEGACY_SSID", legacy)
+
+    asyncio.run(check())
+
+
+def test_refresh_cas_keeps_updated_at_and_never_resurrects(tmp_path):
+    # refresh는 (1) 연동일 보존 (2) 읽은 뒤 바뀐 행(재로그인) 미덮어씀 (3) 없는 행(로그아웃) 부활 없음.
+    path = str(tmp_path / "acc.db")
+    db = StoreDB(path, Fernet.generate_key().decode())
+
+    async def go():
+        await db.init()
+        await db.save_cookies(1, _CK)
+
+    asyncio.run(go())
+    conn = sqlite3.connect(path)
+    conn.execute("UPDATE accounts SET updated_at='2020-01-01' WHERE discord_user_id=1")
+    conn.commit()
+
+    async def check():
+        _, ref = await db.load_cookies(1)
+        new = [{"name": "ssid", "value": "ROT", "domain": "d"}]
+        await db.refresh_cookies(1, new, ref)
+        cookies, ref2 = await db.load_cookies(1)
+        assert cookies[0]["value"] == "ROT"
+        assert await db.updated_at(1) == "2020-01-01"  # 연동일 보존
+        await db.save_cookies(1, _CK)  # 조회 도중 재로그인이 먼저 저장된 상황
+        await db.refresh_cookies(1, new, ref2)  # ref2는 이제 낡은 기준값 → no-op
+        assert (await db.load_cookies(1))[0] == _CK
+        await db.refresh_cookies(99, new, ref2)  # 미연동 uid → 부활 없음
+        assert await db.exists(99) is False
+
+    asyncio.run(check())
