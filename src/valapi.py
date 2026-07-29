@@ -11,6 +11,22 @@ DEFAULT_LANG = "ko-KR"
 # /상점은 유저별 스레드로 돌고 캐시는 전 유저 공유다.
 _CACHE_LOCK = threading.Lock()
 
+_VA_BASE = "https://valorant-api.com/v1"
+# Astra(teamfortuna.xyz): valorant-api와 스키마 호환 무료 API. 신 패치 반영이 더 빨라
+# 신상 출시 직후 valorant-api 미수록 공백을 메우는 2차 소스로만 조회한다.
+# 공식 사용법: API 키 없음, "{AppName}/{Version} (+URL)" 형식 User-Agent 필수. 없으면 403.
+_ASTRA_BASE = "https://astra.teamfortuna.xyz/v1"
+_ASTRA_HEADERS = {"User-Agent": "mongsil-valorant-bot/1.0 (+https://mongsil.dev)"}
+
+
+def _fetch_json(session, url: str, lang: str, headers: dict | None = None):
+    """유효한 {"data": {...}} 응답이면 JSON 전체, 아니면 None."""
+    r = session.get(url, params={"language": lang}, headers=headers)
+    if r.status_code != 200:
+        return None
+    data = r.json()
+    return data if isinstance(data.get("data"), dict) else None
+
 
 def _atomic_write_json(path: str, obj) -> None:
     d = os.path.dirname(path) or "."
@@ -87,13 +103,15 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
     cpath = _cache_path(uuid, lang)
     if os.path.exists(cpath):
         return parse_skinlevel(json.load(open(cpath)))
-    r = session.get(f"https://valorant-api.com/v1/weapons/skinlevels/{uuid}",
-                    params={"language": lang})
-    # 신규 스킨 404 등 실패 응답을 캐시하면 영구 오염이라 폴백만 준다.
-    if r.status_code != 200:
-        return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
-    data = r.json()
-    if not isinstance(data.get("data"), dict):
+    data = _fetch_json(session, f"{_VA_BASE}/weapons/skinlevels/{uuid}", lang)
+    if data is None:
+        data = _fetch_json(session, f"{_ASTRA_BASE}/weapons/skinlevels/{uuid}", lang,
+                           headers=_ASTRA_HEADERS)
+        if data is not None:
+            print(f"[valorant-bot] astra 폴백 해석: skinlevels/{uuid}", flush=True)
+    # 실패 응답을 캐시하면 영구 오염이라 폴백만 준다.
+    if data is None:
+        print(f"[valorant-bot] 스킨 해석 실패(캐시 안 함): {uuid}", flush=True)
         return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
     _atomic_write_json(cpath, data)
     return parse_skinlevel(data)
@@ -114,13 +132,20 @@ _ITEM_ENDPOINTS = {
 
 
 def _va_meta(session, path: str, uuid: str, lang: str):
-    """(이름, 아이콘 URL) 또는 None. displayName이 없으면 미스로 취급(None 이름 캐시 방지)."""
-    r = session.get(f"https://valorant-api.com/v1/{path}/{uuid}", params={"language": lang})
-    if r.status_code == 200:
-        d = r.json()["data"]
+    """(이름, 아이콘 URL) 또는 None. displayName이 없으면 미스로 취급(None 이름 캐시 방지).
+
+    valorant-api 미스는 Astra로 한 번 더 시도한다.
+    """
+    for base, headers in ((_VA_BASE, None), (_ASTRA_BASE, _ASTRA_HEADERS)):
+        data = _fetch_json(session, f"{base}/{path}/{uuid}", lang, headers=headers)
+        if data is None:
+            continue
+        d = data["data"]
         name = d.get("displayName")
         if not name:
-            return None
+            continue
+        if base == _ASTRA_BASE:
+            print(f"[valorant-bot] astra 폴백 해석: {path}/{uuid}", flush=True)
         icon = d.get("displayIcon") or d.get("largeArt") or d.get("smallArt") or ""
         return name, icon
     return None

@@ -1,4 +1,6 @@
 import json
+import re
+
 from src.valapi import parse_skinlevel, _cache_path
 from src import valapi
 from src.models import SkinMeta
@@ -41,10 +43,26 @@ class _FakeSession:
         self._p = payload
         self.status = status
         self.last_params = None
+        self.calls = []
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, headers=None):
+        self.calls.append((url, params, headers))
         self.last_params = params
         return _FakeResp(self._p, self.status)
+
+
+class _DualSession:
+    """valorant-api는 404, astra는 주어진 payload로 응답하는 세션."""
+
+    def __init__(self, astra_payload):
+        self._astra = astra_payload
+        self.calls = []
+
+    def get(self, url, params=None, headers=None):
+        self.calls.append((url, params, headers))
+        if "astra.teamfortuna.xyz" in url:
+            return _FakeResp(self._astra)
+        return _FakeResp({"status": 404}, 404)
 
 
 def test_resolve_passes_language_and_caches(tmp_path, monkeypatch):
@@ -127,6 +145,55 @@ def test_resolve_item_does_not_cache_transient_404(tmp_path, monkeypatch):
         sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "NEWITEM12", lang="ko-KR")
     assert name == "NEWITEM1" and icon == ""
     assert not (tmp_path / "meta_ko-KR_NEWITEM12.json").exists()
+
+
+def test_resolve_falls_back_to_astra_and_caches(tmp_path, monkeypatch):
+    # valorant-api가 신 패치 데이터를 아직 수록 안 했을 때(404) Astra에서 해석.
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _DualSession({"data": {
+        "uuid": "NEW1", "displayName": "네오 프런티어 올가미", "displayIcon": "http://x/i.png"}})
+    meta = valapi.resolve(sess, "NEW1", lang="ko-KR")
+    assert meta.name == "네오 프런티어 올가미"
+    assert meta.icon == "http://x/i.png"
+    assert (tmp_path / "skin_ko-KR_NEW1.json").exists()  # 성공 응답은 소스 무관 캐시
+
+
+def test_astra_request_follows_official_usage(tmp_path, monkeypatch):
+    # Astra 공식 요구: {AppName}/{Version} (+URL) 형식 User-Agent, 필요한 locale만 요청.
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _DualSession({"data": {"uuid": "NEW2", "displayName": "n", "displayIcon": ""}})
+    valapi.resolve(sess, "NEW2", lang="ko-KR")
+    astra_calls = [c for c in sess.calls if "astra.teamfortuna.xyz" in c[0]]
+    assert len(astra_calls) == 1
+    url, params, headers = astra_calls[0]
+    assert url == "https://astra.teamfortuna.xyz/v1/weapons/skinlevels/NEW2"
+    assert params == {"language": "ko-KR"}
+    assert re.match(r"^[A-Za-z0-9-]+/[\d.]+ \(\+https?://\S+\)$", headers["User-Agent"])
+
+
+def test_resolve_item_falls_back_to_astra(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _DualSession({"data": {"displayName": "프런티어, V26 카드", "displayIcon": "http://x/c.png"}})
+    name, icon = valapi.resolve_item(
+        sess, "3f296c07-64c3-494c-923b-fe692a4fa1bd", "NEWCARD1", lang="ko-KR")
+    assert name == "프런티어, V26 카드" and icon == "http://x/c.png"
+    assert (tmp_path / "meta_ko-KR_NEWCARD1.json").exists()
+
+
+def test_resolve_bundle_falls_back_to_astra(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _DualSession({"data": {"displayName": "역습: 네오 프런티어", "displayIcon": "http://x/b.png"}})
+    name, icon = valapi.resolve_bundle(sess, "NEWBUNDLE1", lang="ko-KR")
+    assert name == "역습: 네오 프런티어" and icon == "http://x/b.png"
+
+
+def test_astra_not_called_when_primary_succeeds(tmp_path, monkeypatch):
+    # Astra 사용 수칙: 1차 소스로 해석되면 Astra에 요청을 보내지 않는다.
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _FakeSession({"data": {"uuid": "U9", "displayName": "리버 밴달", "displayIcon": ""}})
+    valapi.resolve(sess, "U9", lang="ko-KR")
+    valapi.resolve_item(sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "U10", lang="ko-KR")
+    assert not any("astra" in c[0] for c in sess.calls)
 
 
 def test_standard_maps_filters_and_caches():
