@@ -106,6 +106,14 @@ def _decode_jwt_payload(token: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(payload))
 
 
+def puuid_from_token(access_token: str) -> str:
+    """access_token의 sub 클레임에서 puuid. 디코드 실패 시 ""(호출부가 userinfo로 폴백)."""
+    try:
+        return _decode_jwt_payload(access_token).get("sub") or ""
+    except Exception:
+        return ""
+
+
 def _pas_region(session, access_token: str, id_token: str) -> str:
     """PAS(riot-geo)로 계정의 실제 라이브 지역 조회. 실패 시 ""."""
     r = session.put("https://riot-geo.pas.si.riotgames.com/pas/v1/product/valorant",

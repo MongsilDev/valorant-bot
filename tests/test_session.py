@@ -29,6 +29,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
             lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
         fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
@@ -114,6 +115,7 @@ def test_fetch_account_summary(monkeypatch):
             lambda s, a: {"sub": "PU", "acct": {"game_name": "몽실", "tag_line": "KR1"}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
         fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "")
 
     class _ST:
         fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "C1")
@@ -199,6 +201,7 @@ def _core_stubs(monkeypatch):
         fetch_userinfo = staticmethod(lambda s, a: {"sub": "PU", "acct": {}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
         fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
@@ -247,6 +250,7 @@ def test_client_version_failure_is_store_error_not_expired(monkeypatch):
         fetch_userinfo = staticmethod(lambda s, a: {"sub": "PU", "acct": {}})
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
         fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
 
@@ -273,7 +277,96 @@ def test_missing_auth_field_raises_session_expired(monkeypatch):
         fetch_userinfo = staticmethod(lambda s, a: {})  # sub 누락
         fetch_entitlements = staticmethod(lambda s, a: "ENT")
         fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "")
 
     monkeypatch.setattr(session, "riot_auth", _RA())
     with pytest.raises(session.SessionExpired):
         asyncio.run(session.fetch_store("SSID"))
+
+
+def _cache_stubs(monkeypatch, counters):
+    """토큰 캐시 검증용 최소 스텁: reauth 횟수를 센다."""
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
+
+    class _RA:
+        def reauth(self, s, cookies):
+            counters["reauth"] += 1
+            from src.models import TokenSet
+            return TokenSet(access_token="AT",
+                            cookies=[{"name": "ssid", "value": "ROT", "domain": "d"}])
+        fetch_userinfo = staticmethod(lambda s, a: {"sub": "PU", "acct": {}})
+        fetch_entitlements = staticmethod(lambda s, a: "ENT")
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "PU")
+
+    class _ST:
+        fetch_storefront = staticmethod(lambda s, t, p, sh, v: {"raw": 1})
+        parse_storefront = staticmethod(lambda raw: ([], 3600))
+        parse_night_market = staticmethod(lambda raw: None)
+        parse_bundles = staticmethod(lambda raw: [])
+        parse_accessory = staticmethod(lambda raw: ([], 0))
+        fetch_wallet = staticmethod(lambda s, t, p, sh, v: {"vp": 0, "kc": 0})
+        fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "")
+
+    class _VA:
+        client_version = staticmethod(lambda s: "1.0")
+        CARD_TYPE_ID = "T"
+        resolve_item = staticmethod(lambda s, t, i: ("", ""))
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+    monkeypatch.setattr(session, "store", _ST())
+    monkeypatch.setattr(session, "valapi", _VA())
+
+
+def test_token_cache_skips_reauth_within_ttl(monkeypatch):
+    session._TOKEN_CACHE.clear()
+    counters = {"reauth": 0}
+    _cache_stubs(monkeypatch, counters)
+    monkeypatch.setattr(session.time, "time", lambda: 1000.0)
+    try:
+        r1 = asyncio.run(session.fetch_store([{"name": "ssid", "value": "S1"}]))
+        assert counters["reauth"] == 1
+        # 다음 조회는 DB에 재저장된 회전 쿠키로 온다 → 캐시 히트로 재인증 생략.
+        r2 = asyncio.run(session.fetch_store(r1.cookies))
+        assert counters["reauth"] == 1
+        assert r2.cookies == []  # 캐시 경로는 쿠키 회전이 없어 재저장도 생략된다
+    finally:
+        session._TOKEN_CACHE.clear()
+
+
+def test_token_cache_expires_after_ttl(monkeypatch):
+    session._TOKEN_CACHE.clear()
+    counters = {"reauth": 0}
+    _cache_stubs(monkeypatch, counters)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(session.time, "time", lambda: clock["t"])
+    try:
+        r1 = asyncio.run(session.fetch_store([{"name": "ssid", "value": "S1"}]))
+        clock["t"] += session._TOKEN_TTL + 1
+        asyncio.run(session.fetch_store(r1.cookies))
+        assert counters["reauth"] == 2
+    finally:
+        session._TOKEN_CACHE.clear()
+
+
+def test_token_cache_falls_back_to_full_auth_on_failure(monkeypatch):
+    session._TOKEN_CACHE.clear()
+    counters = {"reauth": 0}
+    _cache_stubs(monkeypatch, counters)
+    monkeypatch.setattr(session.time, "time", lambda: 1000.0)
+    try:
+        r1 = asyncio.run(session.fetch_store([{"name": "ssid", "value": "S1"}]))
+        assert counters["reauth"] == 1
+
+        def _boom(*a, **k):
+            raise RuntimeError("401")
+
+        monkeypatch.setattr(session.store, "fetch_storefront", _boom)
+        # 캐시 경로 실패 → 캐시 버리고 전체 재인증으로 재시도(그쪽도 실패면 StoreError).
+        with pytest.raises(session.StoreError):
+            asyncio.run(session.fetch_store(r1.cookies))
+        assert counters["reauth"] == 2
+        # 재인증 자체는 성공했으므로 새 토큰이 다시 캐시돼 있어야 한다(다음 시도에 재사용).
+        assert "ROT" in session._TOKEN_CACHE
+    finally:
+        session._TOKEN_CACHE.clear()

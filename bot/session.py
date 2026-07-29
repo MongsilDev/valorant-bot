@@ -1,6 +1,7 @@
 import asyncio
 import concurrent.futures as cf
 import io
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -143,117 +144,230 @@ def _card_icon(s, t: TokenSet, puuid: str, shard: str, ver: str) -> str:
 
 
 _MAX_BUNDLE_ITEMS = 8  # views 번들 카드 표시 상한과 일치: 초과분은 렌더 안 되므로 해석 생략
+_POOL_WORKERS = 10     # 지갑/프로필 + 아이템 해석 fan-out 동시 실행 상한
+
+# 짧은 재사용 창 안의 연속 조회는 재인증 왕복을 생략한다.
+# access token 수명(약 1시간)보다 훨씬 짧게 잡아 만료 전에 항상 갱신되고,
+# 쿠키 회전도 최소 이 주기로는 일어난다. 캐시 경로 실패 시엔 전체 재인증으로 폴백.
+_TOKEN_TTL = 600
+_TOKEN_CACHE = {}  # ssid 값 → (_AuthCtx, 저장 시각)
+_TOKEN_LOCK = threading.Lock()
+
+
+@dataclass
+class _AuthCtx:
+    tokens: TokenSet
+    puuid: str
+    shard: str
+    ver: str
+    riot_id: str = ""
+    cookies: list = field(default_factory=list)  # 이번 재인증으로 회전된 쿠키. 캐시 경로는 빈 리스트
+
+
+class _ThreadSessions:
+    """풀 워커별 httpx 세션 재사용. Client는 스레드 간 공유가 안 돼 스레드마다 하나씩 만든다."""
+
+    def __init__(self):
+        self._local = threading.local()
+        self._all = []
+        self._lock = threading.Lock()
+
+    def call(self, fn, *args):
+        s = getattr(self._local, "s", None)
+        if s is None:
+            s = self._local.s = new_session()
+            with self._lock:
+                self._all.append(s)
+        return fn(s, *args)
+
+    def close(self):
+        for s in self._all:
+            try:
+                s.close()
+            except Exception:
+                pass
+
+
+def _cookie_ssid(cookies) -> str:
+    if isinstance(cookies, list):
+        for c in cookies:
+            if isinstance(c, dict) and c.get("name") == "ssid":
+                return c.get("value") or ""
+    return ""
+
+
+def _cached_auth(cookies):
+    key = _cookie_ssid(cookies)
+    if not key:
+        return None
+    with _TOKEN_LOCK:
+        hit = _TOKEN_CACHE.get(key)
+    if not hit or time.time() - hit[1] >= _TOKEN_TTL:
+        return None
+    return hit[0]
+
+
+def _cache_auth(ctx: _AuthCtx, request_cookies) -> None:
+    # 다음 조회는 회전된 쿠키로 오므로 회전 ssid를 키로 쓴다(회전이 없었으면 요청 ssid).
+    key = _cookie_ssid(ctx.cookies) or _cookie_ssid(request_cookies)
+    if not key:
+        return
+    entry = _AuthCtx(tokens=ctx.tokens, puuid=ctx.puuid, shard=ctx.shard,
+                     ver=ctx.ver, riot_id=ctx.riot_id, cookies=[])
+    with _TOKEN_LOCK:
+        _TOKEN_CACHE[key] = (entry, time.time())
+
+
+def _drop_auth(cookies) -> None:
+    with _TOKEN_LOCK:
+        _TOKEN_CACHE.pop(_cookie_ssid(cookies), None)
 
 
 def _fetch_store_sync(cookies) -> StoreResult:
+    ctx = _cached_auth(cookies)
+    if ctx is not None:
+        try:
+            return _fetch_store_body(ctx)
+        except Exception as e:
+            # 캐시 토큰의 만료/거절 여부는 전체 재인증 경로가 다시 판정한다.
+            print(f"[valorant-bot] 캐시 토큰 경로 실패, 재인증으로 재시도: {e}", flush=True)
+            _drop_auth(cookies)
     s = new_session()
     try:
-        return _fetch_store_with(s, cookies)
+        ctx = _authenticate(s, cookies)
     finally:
         s.close()
+    _cache_auth(ctx, cookies)
+    return _fetch_store_body(ctx)
 
 
-def _fetch_store_with(s, cookies) -> StoreResult:
+def _authenticate(s, cookies) -> _AuthCtx:
     reauthed = _reauth(s, cookies)
     access = reauthed.access_token
+    jwt_puuid = riot_auth.puuid_from_token(access)
 
     try:
-        with cf.ThreadPoolExecutor(max_workers=3) as ex:
+        with cf.ThreadPoolExecutor(max_workers=4) as ex:
             f_info = ex.submit(_call, riot_auth.fetch_userinfo, access)
             f_ent = ex.submit(_call, riot_auth.fetch_entitlements, access)
             f_ver = ex.submit(_call, valapi.client_version)
+            f_shard = ex.submit(_call, riot_auth.fetch_shard, access, reauthed.id_token)
             # userinfo/entitlements는 200이어도 필드 누락 시 = 토큰 사실상 만료 → 재로그인 유도.
             try:
                 info = f_info.result()
                 ent = f_ent.result()
-                puuid = info["sub"]
+                puuid = jwt_puuid or info["sub"]
             except KeyError as e:
                 raise SessionExpired(f"인증 응답 필드 없음(만료 추정): {e}")
-            # client_version은 서드파티(valorant-api) 조회: 실패는 ssid 만료와 무관(StoreError).
+            # client_version과 shard 실패는 ssid 만료가 아니므로 StoreError.
             ver = f_ver.result()
+            shard = f_shard.result()
     except SessionExpired:
         raise
     except Exception as e:
         raise StoreError(str(e))
 
-    riot_id = _riot_id(info)
-    t = TokenSet(access_token=access, entitlements_token=ent)
+    return _AuthCtx(tokens=TokenSet(access_token=access, entitlements_token=ent),
+                    puuid=puuid, shard=shard, ver=ver,
+                    riot_id=_riot_id(info), cookies=reauthed.cookies)
 
-    # 핵심: 오늘의 상점(daily). 여기 실패는 표시할 게 없으므로 전체 실패.
+
+def _daily_skin(s, o) -> StoreSkin:
+    m = valapi.resolve(s, o.skin_uuid, lang="ko-KR")
+    return StoreSkin(name=m.name, cost_vp=o.cost_vp, icon=m.icon,
+                     tier_color=valapi.tier_color(s, o.skin_uuid))
+
+
+def _night_skin(s, x) -> NightSkin:
+    m = valapi.resolve(s, x.skin_uuid, lang="ko-KR")
+    return NightSkin(name=m.name, disc=x.disc, base=x.base, pct=x.pct, icon=m.icon,
+                     tier_color=valapi.tier_color(s, x.skin_uuid))
+
+
+def _bundle_item(s, x) -> BundleItemView:
+    # 아이템 하나의 메타 해석 실패가 번들 섹션 전체를 드랍시키지 않도록 개별 폴백.
     try:
-        shard = riot_auth.fetch_shard(s, access, reauthed.id_token)
-        raw = store.fetch_storefront(s, t, puuid, shard, ver)
-        offers, remaining = store.parse_storefront(raw)
-        skins = [
-            StoreSkin(name=(m := valapi.resolve(s, o.skin_uuid, lang="ko-KR")).name,
-                      cost_vp=o.cost_vp, icon=m.icon,
-                      tier_color=valapi.tier_color(s, o.skin_uuid))
-            for o in offers
-        ]
-    except Exception as e:
-        raise StoreError(str(e))
+        name, icon = valapi.resolve_item(s, x.type_id, x.item_id)
+    except Exception:
+        name, icon = x.item_id[:8], ""
+    return BundleItemView(name=name, base=x.base, disc=x.disc, pct=x.pct,
+                          amount=x.amount, icon=icon)
 
-    # 선택 상점은 각각 독립 best-effort.
-    def _night():
-        parsed = store.parse_night_market(raw)
-        if not parsed:
-            return [], 0
-        nm_offers, rem = parsed
-        items = [NightSkin(name=(m := valapi.resolve(s, x.skin_uuid, lang="ko-KR")).name,
-                           disc=x.disc, base=x.base, pct=x.pct, icon=m.icon,
-                           tier_color=valapi.tier_color(s, x.skin_uuid))
-                 for x in nm_offers]
-        return items, rem
 
-    def _bundle_item(x):
-        # 아이템 하나의 메타 해석 실패가 번들 섹션 전체를 드랍시키지 않도록 개별 폴백.
+def _accessory_item(s, x) -> Accessory:
+    name, icon = valapi.resolve_item(s, x.type_id, x.item_id)
+    return Accessory(name=name, kc=x.kc, icon=icon)
+
+
+def _night_section(ex, ts, raw):
+    parsed = store.parse_night_market(raw)
+    if not parsed:
+        return [], 0
+    nm_offers, rem = parsed
+    futures = [ex.submit(ts.call, _night_skin, x) for x in nm_offers]
+    return [f.result() for f in futures], rem
+
+
+def _bundle_section(ex, ts, raw):
+    jobs = []
+    for b in store.parse_bundles(raw):
+        f_name = ex.submit(ts.call, valapi.resolve_bundle, b.data_asset_id)
+        f_items = [ex.submit(ts.call, _bundle_item, x) for x in b.items[:_MAX_BUNDLE_ITEMS]]
+        jobs.append((b, f_name, f_items))
+    out = []
+    for b, f_name, f_items in jobs:
         try:
-            name, icon = valapi.resolve_item(s, x.type_id, x.item_id)
+            bname, bicon = f_name.result()
         except Exception:
-            name, icon = x.item_id[:8], ""
-        return BundleItemView(name=name, base=x.base, disc=x.disc, pct=x.pct,
-                              amount=x.amount, icon=icon)
+            bname, bicon = "번들", ""
+        out.append(BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
+                              icon=bicon, items=[f.result() for f in f_items],
+                              more=max(0, len(b.items) - _MAX_BUNDLE_ITEMS),
+                              reset_unix=_reset_ts(b.remaining)))
+    return out
 
-    def _bundles():
-        out = []
-        for b in store.parse_bundles(raw):
+
+def _accessory_section(ex, ts, raw):
+    acc_items, rem = store.parse_accessory(raw)
+    futures = [ex.submit(ts.call, _accessory_item, x) for x in acc_items]
+    return [f.result() for f in futures], rem
+
+
+def _fetch_store_body(ctx: _AuthCtx) -> StoreResult:
+    t, puuid, shard, ver = ctx.tokens, ctx.puuid, ctx.shard, ctx.ver
+    ts = _ThreadSessions()
+    try:
+        with cf.ThreadPoolExecutor(max_workers=_POOL_WORKERS) as ex:
+            # 지갑, 프로필은 storefront와 독립이라 겹쳐 실행한다.
+            f_wallet = ex.submit(ts.call, store.fetch_wallet, t, puuid, shard, ver)
+            f_profile = ex.submit(ts.call, _card_icon, t, puuid, shard, ver)
+
+            # 핵심: 오늘의 상점(daily). 여기 실패는 표시할 게 없으므로 전체 실패.
             try:
-                bname, bicon = valapi.resolve_bundle(s, b.data_asset_id)
-            except Exception:
-                bname, bicon = "번들", ""
-            items = [_bundle_item(x) for x in b.items[:_MAX_BUNDLE_ITEMS]]
-            out.append(BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
-                                  icon=bicon, items=items,
-                                  more=max(0, len(b.items) - _MAX_BUNDLE_ITEMS),
-                                  reset_unix=_reset_ts(b.remaining)))
-        return out
+                raw = ts.call(store.fetch_storefront, t, puuid, shard, ver)
+                offers, remaining = store.parse_storefront(raw)
+                futures = [ex.submit(ts.call, _daily_skin, o) for o in offers]
+                skins = [f.result() for f in futures]
+            except Exception as e:
+                raise StoreError(str(e))
 
-    def _accessory():
-        acc_items, rem = store.parse_accessory(raw)
-        items = [Accessory(name=(nm := valapi.resolve_item(s, x.type_id, x.item_id))[0],
-                           kc=x.kc, icon=nm[1])
-                 for x in acc_items]
-        return items, rem
+            # 선택 상점은 각각 독립 best-effort. 항목 해석은 위 풀에서 병렬로 돈다.
+            night, night_rem = _safe("야시장", lambda: _night_section(ex, ts, raw), ([], 0))
+            bundles = _safe("번들", lambda: _bundle_section(ex, ts, raw), [])
+            accessory, acc_rem = _safe("장식", lambda: _accessory_section(ex, ts, raw), ([], 0))
 
-    # 지갑, 프로필은 raw 파싱과 무관하니 겹쳐 실행한다.
-    with cf.ThreadPoolExecutor(max_workers=2) as ex:
-        f_wallet = ex.submit(_call, store.fetch_wallet, t, puuid, shard, ver)
-        f_profile = ex.submit(_call, _card_icon, t, puuid, shard, ver)
+            w = _safe("지갑", f_wallet.result, {"vp": 0, "kc": 0})
+            vp, kc = w["vp"], w["kc"]
+            card_icon = _safe("프로필", f_profile.result, "")
+    finally:
+        ts.close()
 
-        night, night_rem = _safe("야시장", _night, ([], 0))
-        bundles = _safe("번들", _bundles, [])
-        accessory, acc_rem = _safe("장식", _accessory, ([], 0))
-
-        w = _safe("지갑", f_wallet.result, {"vp": 0, "kc": 0})
-        vp, kc = w["vp"], w["kc"]
-        card_icon = _safe("프로필", f_profile.result, "")
-
-    return StoreResult(skins=skins, reset_unix=_reset_ts(remaining), riot_id=riot_id,
+    return StoreResult(skins=skins, reset_unix=_reset_ts(remaining), riot_id=ctx.riot_id,
                        night_market=night, bundles=bundles, accessory=accessory,
                        vp=vp, kc=kc, card_icon=card_icon,
                        night_reset=_reset_ts(night_rem),
                        accessory_reset=_reset_ts(acc_rem),
-                       cookies=reauthed.cookies)
+                       cookies=ctx.cookies)
 
 
 async def fetch_store(cookies) -> StoreResult:
