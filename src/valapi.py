@@ -58,10 +58,25 @@ def client_version(session) -> str:
     now = time.time()
     if _VERSION_CACHE["v"] and now - _VERSION_CACHE["t"] < _VERSION_TTL:
         return _VERSION_CACHE["v"]
+    # 프로세스 재시작 직후 첫 조회가 네트워크를 타지 않게 파일로도 얹어둔다.
+    p = os.path.join(_CACHE_DIR, "client_version.json")
+    try:
+        d = json.load(open(p))
+        if now - d["t"] < _VERSION_TTL:
+            _VERSION_CACHE["v"] = d["v"]
+            _VERSION_CACHE["t"] = d["t"]
+            return d["v"]
+    except Exception:
+        pass
     r = session.get("https://valorant-api.com/v1/version")
     v = r.json()["data"]["riotClientVersion"]
     _VERSION_CACHE["v"] = v
     _VERSION_CACHE["t"] = now
+    try:
+        os.makedirs(_CACHE_DIR, exist_ok=True)
+        _atomic_write_json(p, {"v": v, "t": now})
+    except Exception as e:
+        print("[valorant-bot] 버전 캐시 저장 실패(무시):", e, flush=True)
     return v
 
 

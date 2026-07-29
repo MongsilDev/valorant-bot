@@ -242,7 +242,8 @@ def test_tier_info_rebuilds_on_miss(tmp_path, monkeypatch):
         valapi._TIER_BUILT_AT = 0.0
 
 
-def test_client_version_is_cached():
+def test_client_version_is_cached(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     valapi._VERSION_CACHE["v"] = None
     valapi._VERSION_CACHE["t"] = 0.0
     calls = {"n": 0}
@@ -260,3 +261,8 @@ def test_client_version_is_cached():
     assert valapi.client_version(s) == "1.2.3"
     assert valapi.client_version(s) == "1.2.3"
     assert calls["n"] == 1  # 두 번째 호출은 네트워크 안 탐(캐시)
+    # 프로세스 재시작(메모 초기화) 후에도 TTL 안이면 파일 캐시로 네트워크 안 탐.
+    valapi._VERSION_CACHE["v"] = None
+    valapi._VERSION_CACHE["t"] = 0.0
+    assert valapi.client_version(s) == "1.2.3"
+    assert calls["n"] == 1
