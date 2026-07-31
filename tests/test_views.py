@@ -281,7 +281,7 @@ def test_profile_embed_unranked_minimal():
 
 
 def test_profile_embed_other_player_no_self_only_info():
-    # 타인 조회: 카드·레벨·칭호 없음 → author 아이콘·배너·footer 칭호 생략.
+    # 타인 조회: 카드, 레벨, 칭호 없음 → author 아이콘과 배너, footer 칭호 생략.
     from src.profile import ProfileResult
     r = ProfileResult(riot_id="남#KR1", tier=14, tier_name="골드 3",
                       tier_icon="http://t14", tier_color=0xECCE56, rr=12,
