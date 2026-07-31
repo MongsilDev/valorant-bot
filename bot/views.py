@@ -385,12 +385,14 @@ class TeamDraftView(_RouletteView):
         super().__init__()
         self.players = players       # [(id, weight)], 정확히 10명
         self.meta = meta             # id -> (표시이름, 티어명)
+        self.weights = dict(players)
         self.guild = guild
         self.attack = []             # 배정된 공격팀 id
         self.defense = []
 
     def _team_lines(self, ids: list) -> str:
-        return "\n".join(f"{self.meta[i][0]} ({self.meta[i][1]})" for i in ids)
+        return "\n".join(f"{self.meta[i][0]} ({self.meta[i][1]})"
+                         for i in sorted(ids, key=lambda x: -self.weights[x]))
 
     def _spin_embed(self, side_a: list, side_b: list) -> discord.Embed:
         e = team_spin_embed()

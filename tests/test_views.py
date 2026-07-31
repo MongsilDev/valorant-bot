@@ -209,6 +209,20 @@ def test_team_result_embed_lists_both_teams_with_tier():
     assert "25" not in e.fields[0].value
 
 
+def test_team_result_sorted_by_tier_desc():
+    from bot import teams
+    tiers = ["아이언", "레디언트", "골드", "다이아몬드", "브론즈"]
+    players = [(i, teams.TIER_WEIGHTS[tiers[i % 5]]) for i in range(10)]
+    meta = {i: (f"P{i}", tiers[i % 5]) for i in range(10)}
+    v = views.TeamDraftView(players, meta, guild=None)
+    v.attack, v.defense = list(range(5)), list(range(5, 10))
+    e = v._result_embed()
+    assert e.fields[0].value.splitlines() == [
+        "P1 (레디언트)", "P3 (다이아몬드)", "P2 (골드)", "P4 (브론즈)", "P0 (아이언)"]
+    assert e.fields[1].value.splitlines() == [
+        "P6 (레디언트)", "P8 (다이아몬드)", "P7 (골드)", "P9 (브론즈)", "P5 (아이언)"]
+
+
 def _full_profile():
     from src.profile import ProfileResult
     return ProfileResult(
