@@ -206,8 +206,9 @@ def test_team_result_embed_lists_both_teams_with_tier():
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
     assert [f.name for f in e.fields] == ["🔴 공격팀", "🔵 수비팀"]
-    assert "P0 (골드)" in e.fields[0].value
-    assert "P5 (골드)" in e.fields[1].value
+    # embed 안 멘션은 알림 없이 @닉네임으로만 렌더된다.
+    assert "<@0> (골드)" in e.fields[0].value
+    assert "<@5> (골드)" in e.fields[1].value
     # 티어합 같은 밸런스 숫자는 화면에 넣지 않는다.
     assert "25" not in e.fields[0].value
 
@@ -221,9 +222,9 @@ def test_team_result_sorted_by_tier_desc():
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
     assert e.fields[0].value.splitlines() == [
-        "P1 (레디언트)", "P3 (다이아몬드)", "P2 (골드)", "P4 (브론즈)", "P0 (아이언)"]
+        "<@1> (레디언트)", "<@3> (다이아몬드)", "<@2> (골드)", "<@4> (브론즈)", "<@0> (아이언)"]
     assert e.fields[1].value.splitlines() == [
-        "P6 (레디언트)", "P8 (다이아몬드)", "P7 (골드)", "P9 (브론즈)", "P5 (아이언)"]
+        "<@6> (레디언트)", "<@8> (다이아몬드)", "<@7> (골드)", "<@9> (브론즈)", "<@5> (아이언)"]
 
 
 def test_team_result_uses_tier_emoji(monkeypatch):
@@ -233,7 +234,7 @@ def test_team_result_uses_tier_emoji(monkeypatch):
     v = views.TeamDraftView(players, meta, guild=None)
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
-    assert "<:tier_gold:1> P0" in e.fields[0].value
+    assert "<:tier_gold:1> <@0>" in e.fields[0].value
     assert "(골드)" not in e.fields[0].value
 
 

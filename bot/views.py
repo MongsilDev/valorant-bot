@@ -395,11 +395,12 @@ class TeamDraftView(_RouletteView):
         self.defense = []
 
     def _team_lines(self, ids: list) -> str:
+        # embed 안 멘션은 알림 없이 @닉네임으로만 렌더된다.
         lines = []
         for i in sorted(ids, key=lambda x: -self.weights[x]):
-            name, tier = self.meta[i]
+            tier = self.meta[i][1]
             emoji = TIER_EMOJIS.get(tier, "")
-            lines.append(f"{emoji} {name}" if emoji else f"{name} ({tier})")
+            lines.append(f"{emoji} <@{i}>" if emoji else f"<@{i}> ({tier})")
         return "\n".join(lines)
 
     def _spin_embed(self, side_a: list, side_b: list) -> discord.Embed:
