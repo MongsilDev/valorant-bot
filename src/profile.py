@@ -35,10 +35,11 @@ class ProfileResult:
     title: str = ""
     card_icon: str = ""
     card_wide: str = ""
-    act_label: str = ""                             # 현재 액트 표시명
-    stats: dict = field(default_factory=dict)       # 최근 경쟁전 집계 {kd,hs,adr,acs,games}
-    results: list = field(default_factory=list)     # 최근 승패 "w"/"l"/"d", 최신 먼저
-    cookies: list = field(default_factory=list)     # 회전 쿠키(재저장용)
+    act_label: str = ""                                 # 현재 액트 표시명
+    stats: dict = field(default_factory=dict)           # 최근 경쟁전 집계 {kd,hs,adr,acs,games}
+    results: list = field(default_factory=list)         # 최근 승패 "w"/"l"/"d", 최신 먼저
+    recent_matches: list = field(default_factory=list)  # 최근 매치
+    cookies: list = field(default_factory=list)         # 회전 쿠키(재저장용)
 
 
 def _ts(iso: str) -> float:
@@ -214,8 +215,11 @@ def fetch_match_player(session, tokens, mid, puuid, shard, ver):
     won = any(t.get("won") for t in teams if t.get("teamId") == me.get("teamId"))
     res = "w" if won else ("l" if any(t.get("won") for t in teams) else "d")
     st = me.get("stats") or {}
-    return {"k": st.get("kills") or 0, "d": st.get("deaths") or 0,
-            "score": st.get("score") or 0, "rounds": st.get("roundsPlayed") or 0,
+    return {"k": st.get("kills") or 0, 
+            "d": st.get("deaths") or 0,
+            "a": st.get("assists") or 0,
+            "score": st.get("score") or 0, 
+            "rounds": st.get("roundsPlayed") or 0,
             "dmg": dmg, "head": head, "body": body, "leg": leg, "res": res,
             "t": (d.get("matchInfo") or {}).get("gameStartMillis") or 0,
             "card": me.get("playerCard") or "",

@@ -241,6 +241,48 @@ def profile_embeds(r) -> list:
         e.set_footer(text=footer)
     return [e]
 
+def history_embeds(r) -> list:
+    """최근 5게임 전적"""
+    who = r.riot_id or "전적"
+    title = f"{r.tier_name}  {r.rr} RR" if r.tier >= 3 else r.tier_name
+    if r.leaderboard:
+        title += f"  #{r.leaderboard}"
+
+    e = discord.Embed(
+        title=title,
+        description="**최근 5게임 (경쟁전)**",
+        colour=(r.tier_color if r.tier >= 3 else None) or VALORANT_RED
+    )
+    e.set_author(name=who, icon_url=r.card_icon or None)
+    
+    if not r.recent_matches:
+        e.add_field(name="기록 없음", value="최근 플레이한 경쟁전 기록이 없습니다.")
+        return [e]
+
+    dots = {"w": "🟩", "l": "🟥", "d": "⬜"}
+    
+    for m in r.recent_matches:
+        res_str = dots.get(m.get("res"), "⬜")
+        
+        # K/D/A 및 ACS 계산
+        k, d, a = m.get("k", 0), m.get("d", 0), m.get("a", 0)
+        score, rounds = m.get("score", 0), m.get("rounds", 0)
+        
+        kd = k / d if d > 0 else k
+        acs = score / rounds if rounds > 0 else 0
+        
+        # 타임스탬프를 디스코드 상대 시간 포맷(<t:초:R>)으로 변환
+        t_sec = m.get("t", 0) // 1000
+        time_str = f"<t:{t_sec}:R>" if t_sec else ""
+        
+        e.add_field(
+            name=f"{res_str}  |  {time_str}",
+            value=f"`{k:02d} / {d:02d} / {a:02d}`  (KD: `{kd:.2f}` | ACS: `{acs:.0f}`)",
+            inline=False
+        )
+        
+    return [e]
+
 
 # 룰렛 연출 예산: 프레임 수 + 결과 1회 = 편집 5회가 채널 편집 한도(5회/5초) 안이어야 함.
 _SPIN_FRAMES = 4

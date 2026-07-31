@@ -614,6 +614,7 @@ def _fetch_profile_sync(cookies, puuid="", shard="", riot_name="") -> ProfileRes
         act_label=profile.season_label(seasons_l, act),
         stats=stats,
         results=[e["res"] for e in entries if e.get("res")][:_RESULT_DOTS],
+        recent_matches=entries[:5],
         cookies=ctx.cookies)
     _cache_profile(result)
     return result

@@ -119,6 +119,68 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
         await interaction.followup.send(embeds=views.profile_embeds(result))
 
+    @tree.command(name="전적", description="VALORANT 최근 경쟁전 5게임 승패 및 KDA 조회")
+    @app_commands.describe(대상="봇에 계정을 연동한 유저", 닉네임="이름#태그 형식 Riot ID")
+    async def match_history(interaction: discord.Interaction,
+                            대상: discord.User | None = None,
+                            닉네임: str | None = None):
+        uid = interaction.user.id
+        
+        # --- (유효성 검사 및 kwargs 세팅은 기존 /랭크 와 100% 동일하게 작성) ---
+        if 대상 and 닉네임:
+            await interaction.response.send_message(
+                view=views.build_text_view("대상과 닉네임은 하나만 지정해주세요."), ephemeral=True)
+            return
+        if not await db.exists(uid):
+            await interaction.response.send_message(
+                view=views.build_text_view("먼저 `/계정`에서 로그인해주세요."), ephemeral=True)
+            return
+        kwargs = {}
+        if 대상 and 대상.id != uid:
+            if not await db.exists(대상.id):
+                await interaction.response.send_message(
+                    view=views.build_text_view(
+                        "`/계정`에서 로그인한 유저만 조회할 수 있어요."),
+                    ephemeral=True)
+                return
+            ident = await db.identity(대상.id)
+            if not ident:
+                await interaction.response.send_message(
+                    view=views.build_text_view(
+                        "`/상점`이나 `/랭크`를 한 번 쓴 유저만 조회할 수 있어요."),
+                    ephemeral=True)
+                return
+            kwargs = {"puuid": ident[0], "shard": ident[2]}
+        elif 닉네임:
+            if "#" not in 닉네임.strip().strip("#"):
+                await interaction.response.send_message(
+                    view=views.build_text_view(
+                        "계정을 찾지 못했어요. `이름#태그` 형식을 확인해주세요."),
+                    ephemeral=True)
+                return
+            kwargs = {"riot_name": 닉네임.strip()}
+        
+        await interaction.response.defer()
+        cookies, ref = await db.load_cookies(uid)
+        try:
+            result = await session.fetch_profile(cookies, **kwargs)
+        except session.SessionExpired:
+            await interaction.delete_original_response()
+            await interaction.followup.send(
+                view=views.build_text_view("세션이 만료됐어요. `/계정`에서 다시 로그인해주세요."), ephemeral=True)
+            return
+        except session.StoreError as e:
+            await interaction.delete_original_response()
+            msg = str(e) if str(e).endswith("요.") else f"조회에 실패했어요: {e}"
+            await interaction.followup.send(view=views.build_text_view(msg), ephemeral=True)
+            return
+
+        await db.refresh_cookies(uid, result.cookies, ref)
+        if not kwargs:
+            await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
+            
+        await interaction.followup.send(embeds=views.history_embeds(result))    
+
     @tree.command(name="맵추첨", description="발로란트 맵 랜덤 추첨")
     async def map_roulette(interaction: discord.Interaction):
         await interaction.response.defer()
