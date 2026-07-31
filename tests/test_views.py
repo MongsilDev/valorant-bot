@@ -155,9 +155,12 @@ def test_map_roulette_spin(monkeypatch):
 
 
 def test_view_timeouts():
-    # 맵추첨만 1시간(한 판 30~40분 뒤 재추첨), 상점, 팀추첨은 기본 10분.
+    # 맵추첨과 팀추첨은 1시간(한 판 30~40분 뒤 이어서 사용), 상점은 기본 10분.
     maps = [{"name": "어센트", "icon": ""}]
     assert views.MapRouletteView(maps).timeout == 3600
+    players = [(i, 5) for i in range(10)]
+    meta = {i: (f"P{i}", "골드") for i in range(10)}
+    assert views.TeamDraftView(players, meta, guild=None).timeout == 3600
     store = views.StoreView("몽실", StoreResult(skins=[], reset_unix=1, riot_id=""), owner_id=7)
     assert store.timeout == 600
 

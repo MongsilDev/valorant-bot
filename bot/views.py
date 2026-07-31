@@ -383,6 +383,8 @@ async def launch_draft(message, players: list, meta: dict, guild):
 class TeamDraftView(_RouletteView):
     """음성채널 인원 5:5 밸런스 배정. 재배정과 통화방 이동은 누구나 가능."""
 
+    TIMEOUT = 3600           # 맵추첨과 같이 한 판 끝나고 다음 판 재배정에 이어 쓴다
+
     def __init__(self, players: list, meta: dict, guild):
         super().__init__()
         self.players = players       # [(id, weight)], 정확히 10명
