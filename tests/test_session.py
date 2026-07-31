@@ -154,7 +154,214 @@ def test_exchange_returns_cookies(monkeypatch):
             cookies=[{"name": "ssid", "value": "S", "domain": "d"}]))
 
     monkeypatch.setattr(session, "riot_auth", _RA())
-    assert asyncio.run(session.exchange("LT"))[0]["value"] == "S"
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
+    cookies, ident = asyncio.run(session.exchange("LT"))
+    assert cookies[0]["value"] == "S"
+    assert ident == {}  # identity 조회 실패는 백필로 대체(best-effort)
+
+
+MMR = {"QueueSkills": {"competitive": {"SeasonalInfoBySeasonID": {
+    "act-cur": {"CompetitiveTier": 24, "RankedRating": 87, "LeaderboardRank": 0,
+                "NumberOfWins": 18, "NumberOfGames": 31, "WinsByTier": {"24": 18}},
+}}}}
+SEASONS = [
+    {"uuid": "ep", "displayName": "V26", "type": None, "parentUuid": None,
+     "startTime": "1970-01-01T00:00:00Z", "endTime": "2100-01-01T00:00:00Z"},
+    {"uuid": "act-cur", "displayName": "액트 IV", "type": "EAresSeasonType::Act",
+     "parentUuid": "ep", "startTime": "1970-01-01T00:00:00Z",
+     "endTime": "2100-01-01T00:00:00Z"},
+]
+COMP_SEASONS = [{"seasonUuid": "act-cur", "competitiveTiersUuid": "set-cur",
+                 "startTime": "1970-01-01T00:00:00Z"}]
+TIER_SETS = [{"uuid": "set-cur", "tiers": [
+    {"tier": 0, "tierName": "랭크 없음", "division": "ECompetitiveDivision::UNRANKED",
+     "largeIcon": "http://t0", "color": ""},
+    {"tier": 24, "tierName": "불멸 1", "division": "ECompetitiveDivision::IMMORTAL",
+     "largeIcon": "http://t24", "color": "bb3d65ff"},
+]}]
+
+
+def _profile_env(monkeypatch, counters):
+    """fetch_profile 오케스트레이션 스텁. 네트워크 호출 전부 대체, 순수 파서는 실물."""
+    session._TOKEN_CACHE.clear()
+    session._PROFILE_CACHE.clear()
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
+    monkeypatch.setattr(session.time, "time", lambda: 1000.0)
+
+    class _RA:
+        def reauth(self, s, cookies):
+            from src.models import TokenSet
+            return TokenSet(access_token="AT",
+                            cookies=[{"name": "ssid", "value": "ROT", "domain": "d"}])
+        fetch_userinfo = staticmethod(
+            lambda s, a: {"sub": "PU", "acct": {"game_name": "나", "tag_line": "KR1"}})
+        fetch_entitlements = staticmethod(lambda s, a: "ENT")
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "PU")
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+
+    def _mmr(s, t, puuid, shard, ver):
+        counters["mmr"] += 1
+        counters["mmr_shard"] = shard
+        return MMR
+
+    def _level(s, t, puuid, shard, ver):
+        counters["level"] += 1
+        return 142
+
+    pr = session.profile
+    monkeypatch.setattr(pr, "fetch_mmr", _mmr)
+    monkeypatch.setattr(pr, "fetch_level", _level)
+    monkeypatch.setattr(pr, "fetch_match_ids",
+                        lambda s, t, p, sh, v, q="": ["m1", "m2"])
+    monkeypatch.setattr(pr, "fetch_match_player",
+                        lambda s, t, m, p, sh, v: {"k": 10, "d": 5, "score": 2500,
+                                                   "rounds": 10, "dmg": 1500,
+                                                   "head": 10, "body": 30, "leg": 0,
+                                                   "res": "w", "t": 9, "card": "mcard",
+                                                   "title": "mtitle", "lvl": 33})
+    monkeypatch.setattr(pr, "load_match_cache", lambda p: {})
+    monkeypatch.setattr(pr, "save_match_cache", lambda p, e: None)
+    monkeypatch.setattr(pr, "resolve_alias", lambda s, a, n, t: "OTHER")
+    monkeypatch.setattr(pr, "fetch_names",
+                        lambda s, t, ps, sh, v: {p: "남#KR1" for p in ps})
+
+    class _ST:
+        fetch_loadout_identity = staticmethod(
+            lambda s, t, p, sh, v: {"card": "card-1", "title": "title-1"})
+
+    class _VA:
+        client_version = staticmethod(lambda s: "1.0")
+        seasons = staticmethod(lambda s: SEASONS)
+        competitive_seasons = staticmethod(lambda s: COMP_SEASONS)
+        tier_sets = staticmethod(lambda s: TIER_SETS)
+        title_text = staticmethod(lambda s, u: "타이틀" if u else "")
+        card_arts = staticmethod(
+            lambda s, u: {"icon": f"icon-{u}", "wide": f"wide-{u}"} if u
+            else {"icon": "", "wide": ""})
+        _hex_color = staticmethod(session.valapi._hex_color)
+
+    monkeypatch.setattr(session, "store", _ST())
+    monkeypatch.setattr(session, "valapi", _VA())
+
+
+def test_fetch_profile_self(monkeypatch):
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+    r = asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}]))
+    assert r.riot_id == "나#KR1" and r.puuid == "PU" and r.shard == "kr"
+    assert r.tier == 24 and r.tier_name == "불멸 1" and r.rr == 87
+    assert r.tier_icon == "http://t24" and r.tier_color == 0xBB3D65
+    assert r.games == 31 and r.wins == 18
+    assert r.level == 142                       # 본인은 account-xp
+    assert r.title == "타이틀"
+    assert r.card_icon == "icon-card-1" and r.card_wide == "wide-card-1"  # 로드아웃 카드
+    assert r.peak_name == "불멸 1" and r.peak_season == "V26 액트 IV"
+    assert r.act_label == "V26 액트 IV"
+    assert r.stats["games"] == 2 and r.stats["kd"] == 2.0  # 20킬 10데스
+    assert r.stats["adr"] == 150.0 and r.stats["acs"] == 250.0
+    assert r.results == ["w", "w"]  # 승패 도트용, 최신 먼저
+    assert r.cookies and r.cookies[0]["value"] == "ROT"  # 회전 쿠키 재저장용
+
+
+def test_fetch_profile_cache_hit_skips_refetch(monkeypatch):
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+    r1 = asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}]))
+    r2 = asyncio.run(session.fetch_profile(r1.cookies))
+    assert counters["mmr"] == 1        # 30분 TTL 캐시 히트
+    assert r2.cookies == []            # 캐시 경로는 쿠키 회전 재저장 불필요
+    assert r2.tier == r1.tier
+
+
+def test_fetch_profile_nickname_probes_shard(monkeypatch):
+    # 오답 shard(kr)는 MMR 200 + 빈 데이터, match-history 404. 정답 ap는 MMR에 기록 있음.
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+
+    def _mmr(s, t, puuid, shard, ver):
+        counters["mmr"] += 1
+        if shard == "kr":
+            return {"QueueSkills": {"competitive": {"SeasonalInfoBySeasonID": {}}}}
+        counters["mmr_shard"] = shard
+        return MMR
+
+    def _ids(s, t, puuid, shard, ver, q=""):
+        if shard == "kr":
+            raise LookupError("match-history 404")
+        return ["m1", "m2"]
+
+    monkeypatch.setattr(session.profile, "fetch_mmr", _mmr)
+    monkeypatch.setattr(session.profile, "fetch_match_ids", _ids)
+    r = asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}],
+                                          riot_name="남#KR1"))
+    assert r.puuid == "OTHER" and r.shard == "ap"   # kr 실패 후 ap에서 확보
+    assert counters["level"] == 0                   # account-xp는 본인 전용이라 미호출
+    assert r.level == 33                            # 타인 레벨은 최근 매치에서
+    assert r.card_icon == "icon-mcard" and r.title == "타이틀"  # 카드·칭호도 동일
+    assert r.stats["games"] == 2                    # 스탯은 타인도 동일 집계
+    assert r.riot_id == "남#KR1"
+    assert r.cookies and r.cookies[0]["value"] == "ROT"  # 명령자 쿠키 회전은 유지
+
+
+def test_fetch_profile_nickname_not_found(monkeypatch):
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+    monkeypatch.setattr(session.profile, "resolve_alias", lambda s, a, n, t: "")
+    with pytest.raises(session.StoreError):
+        asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}],
+                                          riot_name="없는#계정"))
+
+
+def test_fetch_profile_all_shards_fail(monkeypatch):
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+
+    def _mmr(*a):
+        raise LookupError("404")
+
+    monkeypatch.setattr(session.profile, "fetch_mmr", _mmr)
+    with pytest.raises(session.StoreError):
+        asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}],
+                                          riot_name="남#KR1"))
+
+
+def test_fetch_profile_unranked_everywhere_uses_match_history(monkeypatch):
+    # 전 shard에서 경쟁 기록이 비어도, 매치 기록이 조회되는 shard를 소속으로 확정한다.
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+    empty = {"QueueSkills": {"competitive": {"SeasonalInfoBySeasonID": {}}}}
+
+    def _ids(s, t, puuid, shard, ver, q=""):
+        if shard != "na":
+            raise LookupError("match-history 404")
+        return []
+
+    monkeypatch.setattr(session.profile, "fetch_mmr", lambda *a: empty)
+    monkeypatch.setattr(session.profile, "fetch_match_ids", _ids)
+    r = asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}],
+                                          riot_name="남#NA1"))
+    assert r.shard == "na" and r.tier == 0 and r.tier_name == "랭크 없음"
+
+
+def test_exchange_returns_identity(monkeypatch):
+    from src.models import TokenSet
+
+    class _RA:
+        exchange_login_token = staticmethod(lambda tok: TokenSet(
+            access_token="AT", id_token="IT", ssid="S",
+            cookies=[{"name": "ssid", "value": "S", "domain": "d"}]))
+        fetch_userinfo = staticmethod(
+            lambda s, a: {"sub": "PU", "acct": {"game_name": "나", "tag_line": "KR1"}})
+        fetch_shard = staticmethod(lambda s, a, i="": "kr")
+        puuid_from_token = staticmethod(lambda a: "PU")
+
+    monkeypatch.setattr(session, "riot_auth", _RA())
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
+    cookies, ident = asyncio.run(session.exchange("LT"))
+    assert cookies[0]["value"] == "S"
+    assert ident == {"puuid": "PU", "riot_id": "나#KR1", "shard": "kr"}
 
 
 def test_riot_logout_swallows_errors(monkeypatch):

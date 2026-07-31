@@ -1,13 +1,15 @@
 import asyncio
 import concurrent.futures as cf
+import dataclasses
 import io
 import threading
 import time
 from dataclasses import dataclass, field
 
 from src.http import new_session
-from src import riot_auth, store, valapi
+from src import profile, riot_auth, store, valapi
 from src.models import TokenSet
+from src.profile import ProfileResult
 
 
 class SessionExpired(Exception):
@@ -70,6 +72,8 @@ class StoreResult:
     skins: list
     reset_unix: int  # 초기화 시각(unix)
     riot_id: str = ""
+    puuid: str = ""                                    # identity 백필용
+    shard: str = ""
     night_market: list = field(default_factory=list)   # NightSkin (야시장)
     bundles: list = field(default_factory=list)        # BundleInfo (동시 운영 번들 목록)
     accessory: list = field(default_factory=list)      # Accessory (장식)
@@ -84,6 +88,7 @@ class StoreResult:
 @dataclass
 class AccountInfo:
     riot_id: str = ""    # 게임네임#태그
+    puuid: str = ""      # identity 백필용
     shard: str = ""      # 서버(kr/ap/na/eu)
     card_icon: str = ""  # 장착 플레이어 카드 아이콘
     cookies: list = field(default_factory=list)  # 재인증으로 회전된 최신 인증 쿠키(재저장용)
@@ -363,6 +368,7 @@ def _fetch_store_body(ctx: _AuthCtx) -> StoreResult:
         ts.close()
 
     return StoreResult(skins=skins, reset_unix=_reset_ts(remaining), riot_id=ctx.riot_id,
+                       puuid=puuid, shard=shard,
                        night_market=night, bundles=bundles, accessory=accessory,
                        vp=vp, kc=kc, card_icon=card_icon,
                        night_reset=_reset_ts(night_rem),
@@ -402,7 +408,7 @@ def _fetch_account_sync(cookies) -> AccountInfo:
             t = TokenSet(access_token=access, entitlements_token=ent)
             return _card_icon(s, t, puuid, shard, ver)
 
-        return AccountInfo(riot_id=_riot_id(info), shard=shard,
+        return AccountInfo(riot_id=_riot_id(info), puuid=puuid, shard=shard,
                            card_icon=_safe("프로필", _card, ""),
                            cookies=reauthed.cookies)
     finally:
@@ -411,6 +417,212 @@ def _fetch_account_sync(cookies) -> AccountInfo:
 
 async def fetch_account(cookies) -> AccountInfo:
     return await asyncio.to_thread(_fetch_account_sync, cookies)
+
+
+# ---- 프로필 (/랭크) ----
+# 타인 조회도 명령자 토큰으로 수행한다(태그조회). 대상 쿠키는 절대 쓰지 않는다.
+
+_PROFILE_TTL = 1800          # 연타 방지: 같은 대상 재조회는 30분 캐시
+_PROFILE_CACHE = {}          # puuid → (ProfileResult, t)
+_PROFILE_LOCK = threading.Lock()
+_SHARDS = ("kr", "ap", "na", "eu")
+_DETAIL_WORKERS = 4          # match-details는 응답이 커서 fan-out 상한을 따로 좁힌다
+_RESULT_DOTS = 10            # 승패 도트 표시 판수
+
+
+def _cache_profile(r: ProfileResult) -> None:
+    with _PROFILE_LOCK:
+        _PROFILE_CACHE[r.puuid] = (dataclasses.replace(r, cookies=[]), time.time())
+
+
+def _cached_profile(puuid: str):
+    with _PROFILE_LOCK:
+        hit = _PROFILE_CACHE.get(puuid)
+    if hit and time.time() - hit[1] < _PROFILE_TTL:
+        return hit[0]
+    return None
+
+
+def _resolve_target(ctx, puuid, shard, riot_name):
+    """(대상 puuid, 대상 shard, 본인 여부). riot_name은 aliases로 puuid 해석."""
+    if riot_name:
+        name, _, tag = riot_name.rpartition("#")
+        target = _call(profile.resolve_alias, ctx.tokens.access_token,
+                       name.strip(), tag.strip())
+        if not target:
+            raise StoreError("계정을 찾지 못했어요. `이름#태그` 형식을 확인해주세요.")
+        return target, "", target == ctx.puuid
+    if puuid:
+        return puuid, shard, puuid == ctx.puuid
+    return ctx.puuid, ctx.shard, True
+
+
+def _probe_mmr(ts, ctx, target, shard_hint):
+    """shard 후보를 순서대로 시도해 MMR 확보. (mmr, 확정 shard).
+
+    함정: 오답 shard도 MMR은 200 + 빈 응답을 준다(2026-07 상점 shard 버그와 동일).
+    경쟁 기록이 비면 match-history(오답 shard에서 404)로 교차 확인해야 한다.
+    """
+    seen, fallback = [], None
+    for sh in (shard_hint, ctx.shard, *_SHARDS):
+        if not sh or sh in seen:
+            continue
+        seen.append(sh)
+        try:
+            mmr = ts.call(profile.fetch_mmr, ctx.tokens, target, sh, ctx.ver)
+        except LookupError:
+            continue
+        except Exception as e:
+            raise StoreError(str(e))
+        if profile.has_competitive(mmr):
+            return mmr, sh
+        if fallback is None:
+            fallback = (mmr, sh)
+        try:
+            ts.call(profile.fetch_match_ids, ctx.tokens, target, sh, ctx.ver)
+            return mmr, sh  # 매치 기록이 조회되는 shard = 소속 확정(경쟁전만 안 한 계정)
+        except Exception:
+            continue
+    if fallback:
+        return fallback  # 모든 shard가 비었으면 첫 200 응답으로 랭크 없음 표시
+    raise StoreError("전적을 찾지 못했어요.")
+
+
+def _collect_matches(ts, ctx, target, shard) -> list:
+    """최근 경쟁전 20판의 매치 요약(최신순). matchId별 영구 캐시로 신규 판만 받는다."""
+    ids = ts.call(profile.fetch_match_ids, ctx.tokens, target, shard, ctx.ver,
+                  "competitive")
+    cache = profile.load_match_cache(target)
+    new = [m for m in ids if m not in cache]
+    if new:
+        with cf.ThreadPoolExecutor(max_workers=_DETAIL_WORKERS) as dex:
+            futs = {m: dex.submit(ts.call, profile.fetch_match_player,
+                                  ctx.tokens, m, target, shard, ctx.ver)
+                    for m in new}
+        for m, f in futs.items():
+            try:
+                got = f.result()
+            except Exception as e:
+                print(f"[valorant-bot] 매치 조회 실패(생략) {m}:", e, flush=True)
+                continue
+            if got:
+                cache[m] = got
+        profile.save_match_cache(target, cache)
+    return [cache[m] for m in ids if m in cache]
+
+
+def _fetch_profile_sync(cookies, puuid="", shard="", riot_name="") -> ProfileResult:
+    ctx = _cached_auth(cookies)
+    if ctx is None:
+        s = new_session()
+        try:
+            ctx = _authenticate(s, cookies)
+        finally:
+            s.close()
+        _cache_auth(ctx, cookies)
+
+    target, target_shard, is_self = _resolve_target(ctx, puuid, shard, riot_name)
+    hit = _cached_profile(target)
+    if hit is not None:
+        # 캐시 히트여도 인증은 이미 거쳤으므로 회전 쿠키는 실어 보낸다.
+        return dataclasses.replace(hit, cookies=ctx.cookies)
+
+    ts = _ThreadSessions()
+    try:
+        with cf.ThreadPoolExecutor(max_workers=_POOL_WORKERS) as ex:
+            f_meta = ex.submit(ts.call, valapi.seasons)
+            f_comp = ex.submit(ts.call, valapi.competitive_seasons)
+            f_sets = ex.submit(ts.call, valapi.tier_sets)
+
+            mmr, target_shard = _probe_mmr(ts, ctx, target,
+                                           ctx.shard if is_self else target_shard)
+
+            # shard 확정 후에만 의미 있는 조회들
+            if is_self:
+                f_level = ex.submit(ts.call, profile.fetch_level,
+                                    ctx.tokens, target, target_shard, ctx.ver)
+                f_loadout = ex.submit(ts.call, store.fetch_loadout_identity,
+                                      ctx.tokens, target, target_shard, ctx.ver)
+
+            seasons_l = _safe("시즌 메타", f_meta.result, [])
+            comp_l = _safe("경쟁 시즌 메타", f_comp.result, [])
+            sets_l = _safe("티어셋 메타", f_sets.result, [])
+
+            act = profile.current_act(seasons_l, time.time())
+            info = profile.seasonal_of(mmr, act) or {}
+            peak_t, peak_sid = profile.peak_of(mmr, comp_l, sets_l)
+            cur_tiers = {t["tier"]: t
+                         for t in (sets_l[-1].get("tiers") if sets_l else [])}
+            tier = info.get("CompetitiveTier") or 0
+            tv = cur_tiers.get(tier) or cur_tiers.get(0) or {}
+            pv = cur_tiers.get(peak_t) or {}
+
+            entries = _safe("매치", lambda: _collect_matches(ts, ctx, target,
+                                                            target_shard), [])
+            stats = profile.aggregate_stats(entries)
+
+            # 카드·타이틀·레벨: 본인은 전용 API(실시간), 타인은 최근 매치에서
+            card_id, title_id, level = "", "", 0
+            if is_self:
+                level = _safe("레벨", f_level.result, 0)
+                lo = _safe("로드아웃", f_loadout.result, {"card": "", "title": ""})
+                card_id, title_id = lo["card"], lo["title"]
+            else:
+                li = profile.latest_identity(entries)
+                if li is None:
+                    # 최근 경쟁전이 없는 계정은 큐 무관 최근 1판에서 확보(best-effort).
+                    def _fallback_identity():
+                        ids = ts.call(profile.fetch_match_ids, ctx.tokens, target,
+                                      target_shard, ctx.ver)
+                        if not ids:
+                            return None
+                        return ts.call(profile.fetch_match_player, ctx.tokens,
+                                       ids[0], target, target_shard, ctx.ver)
+                    li = _safe("최근 매치", _fallback_identity, None)
+                if li:
+                    card_id = li.get("card") or ""
+                    title_id = li.get("title") or ""
+                    level = li.get("lvl") or 0
+
+            f_card = ex.submit(ts.call, valapi.card_arts, card_id)
+            f_title = ex.submit(ts.call, valapi.title_text, title_id)
+
+            riot_id = ctx.riot_id if is_self else ""
+            if not riot_id:
+                names = _safe("이름", lambda: ts.call(
+                    profile.fetch_names, ctx.tokens, [target], target_shard,
+                    ctx.ver), {})
+                riot_id = names.get(target) or riot_name or target[:8]
+
+            arts = _safe("카드 아트", f_card.result, {"icon": "", "wide": ""})
+            title = _safe("타이틀", f_title.result, "")
+    finally:
+        ts.close()
+
+    result = ProfileResult(
+        riot_id=riot_id, puuid=target, shard=target_shard,
+        tier=tier, tier_name=tv.get("tierName") or "랭크 없음",
+        tier_icon=tv.get("largeIcon") or "",
+        tier_color=valapi._hex_color(tv.get("color") or ""),
+        rr=info.get("RankedRating") or 0,
+        leaderboard=info.get("LeaderboardRank") or 0,
+        peak_name=pv.get("tierName") or "",
+        peak_season=profile.season_label(seasons_l, peak_sid),
+        games=info.get("NumberOfGames") or 0, wins=info.get("NumberOfWins") or 0,
+        level=level, title=title,
+        card_icon=arts["icon"], card_wide=arts["wide"],
+        act_label=profile.season_label(seasons_l, act),
+        stats=stats,
+        results=[e["res"] for e in entries if e.get("res")][:_RESULT_DOTS],
+        cookies=ctx.cookies)
+    _cache_profile(result)
+    return result
+
+
+async def fetch_profile(cookies, *, puuid: str = "", shard: str = "",
+                        riot_name: str = "") -> ProfileResult:
+    """프로필 조회. 인자 없음=본인, puuid와 shard=멘션 대상, riot_name=닉#태그."""
+    return await asyncio.to_thread(_fetch_profile_sync, cookies, puuid, shard, riot_name)
 
 
 def _fetch_maps_sync() -> list:
@@ -465,12 +677,29 @@ async def riot_logout(cookies) -> None:
     await asyncio.to_thread(_riot_logout_sync, cookies)
 
 
-def _exchange_sync(login_token: str) -> list:
+def _exchange_sync(login_token: str):
     ts = riot_auth.exchange_login_token(login_token)
     if not any(c["name"] == "ssid" for c in ts.cookies):
         raise StoreError("ssid 획득 실패")
-    return ts.cookies
+    # identity는 백필 경로가 따로 있어 best-effort: 실패해도 로그인은 성공시킨다.
+    ident = {}
+    try:
+        s = new_session()
+        try:
+            info = riot_auth.fetch_userinfo(s, ts.access_token)
+            ident = {"puuid": info.get("sub") or riot_auth.puuid_from_token(ts.access_token),
+                     "riot_id": _riot_id(info),
+                     "shard": riot_auth.fetch_shard(s, ts.access_token, ts.id_token)}
+        finally:
+            s.close()
+    except Exception as e:
+        print("[valorant-bot] 로그인 identity 조회 실패(백필로 대체):", e, flush=True)
+        ident = {}
+    if not ident.get("puuid"):
+        ident = {}
+    return ts.cookies, ident
 
 
-async def exchange(login_token: str) -> list:
+async def exchange(login_token: str):
+    """login_token → (인증 쿠키, identity dict). identity는 실패 시 빈 dict."""
     return await asyncio.to_thread(_exchange_sync, login_token)

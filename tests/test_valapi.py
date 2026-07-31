@@ -242,6 +242,63 @@ def test_tier_info_rebuilds_on_miss(tmp_path, monkeypatch):
         valapi._TIER_BUILT_AT = 0.0
 
 
+def test_ttl_list_cached(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    valapi._TTL_MEMO.clear()
+    sess = _FakeSession({"status": 200, "data": [{"uuid": "set-1", "tiers": []}]})
+    try:
+        assert valapi.tier_sets(sess) == [{"uuid": "set-1", "tiers": []}]
+        assert valapi.tier_sets(sess) == [{"uuid": "set-1", "tiers": []}]
+        assert len(sess.calls) == 1  # 두 번째는 캐시
+        # 프로세스 재시작(메모 초기화) 후에도 TTL 안이면 파일 캐시로 네트워크 안 탐.
+        valapi._TTL_MEMO.clear()
+        assert valapi.tier_sets(sess) == [{"uuid": "set-1", "tiers": []}]
+        assert len(sess.calls) == 1
+    finally:
+        valapi._TTL_MEMO.clear()
+
+
+def test_ttl_list_keys_are_distinct(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    valapi._TTL_MEMO.clear()
+    sess = _FakeSession({"status": 200, "data": [{"uuid": "x"}]})
+    try:
+        valapi.tier_sets(sess)
+        valapi.seasons(sess)
+        valapi.competitive_seasons(sess)
+        assert len(sess.calls) == 3  # 서로 캐시 공유 안 함
+        assert sess.calls[1][1] == {"language": "ko-KR"}    # seasons는 ko-KR
+        assert sess.calls[2][1] == {}                        # competitive는 언어 없음
+    finally:
+        valapi._TTL_MEMO.clear()
+
+
+def test_hex_color():
+    assert valapi._hex_color("bb3d65ff") == 0xBB3D65  # RGBA hex 앞 6자리
+    assert valapi._hex_color("") is None
+    assert valapi._hex_color("nothex") is None
+
+
+def test_title_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _FakeSession({"data": {"displayName": "칭호", "titleText": "전장의 지배자"}})
+    assert valapi.title_text(sess, "t-uuid") == "전장의 지배자"
+    assert valapi.title_text(sess, "") == ""  # 미장착
+    sess404 = _FakeSession({"status": 404}, status=404)
+    assert valapi.title_text(sess404, "t-miss") == ""
+
+
+def test_card_arts(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    sess = _FakeSession({"data": {
+        "displayName": "카드", "displayIcon": "http://icon", "wideArt": "http://wide"}})
+    assert valapi.card_arts(sess, "card-uuid") == {"icon": "http://icon", "wide": "http://wide"}
+    assert valapi.card_arts(sess, "") == {"icon": "", "wide": ""}
+    sess404 = _FakeSession({"status": 404}, status=404)
+    assert valapi.card_arts(sess404, "miss") == {"icon": "", "wide": ""}
+    assert not (tmp_path / "card_miss.json").exists()  # 실패는 캐시 안 함
+
+
 def test_client_version_is_cached(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     valapi._VERSION_CACHE["v"] = None

@@ -195,6 +195,51 @@ class StoreView(_ExpiringView):
         return cb
 
 
+def _pct(wins: int, games: int) -> int:
+    return round(100 * wins / games) if games else 0
+
+
+def profile_embeds(r) -> list:
+    """프로필 카드. 전적 사이트 공통 위계를 embed에 이식:
+    닉네임은 author, 티어명+RR은 title(최대 강조), 티어 엠블럼은 thumbnail,
+    전적 한 줄은 description, 카드 wideArt는 배너. 없는 데이터는 생략."""
+    who = r.riot_id or "프로필"
+    if r.level:
+        who += f"  Lv.{r.level}"
+    title = f"{r.tier_name}  {r.rr} RR" if r.tier >= 3 else r.tier_name
+    if r.leaderboard:
+        title += f"  #{r.leaderboard}"
+    losses = max(r.games - r.wins, 0)
+    lines = []
+    if r.games:
+        lines.append(f"{r.wins}승 {losses}패 ({_pct(r.wins, r.games)}%)")
+    if r.results:
+        # 최근 승패 도트, 왼쪽이 최신.
+        dots = {"w": "🟩", "l": "🟥", "d": "⬜"}
+        lines.append("".join(dots.get(x, "⬜") for x in r.results))
+    if r.stats:
+        s = r.stats
+        # 지표는 인라인 코드 칩으로 구분(middot 금지, 필드 그리드는 배치가 어색).
+        lines.append(f"`KD {s['kd']:.2f}` `HS {s['hs']:.1f}%`"
+                     f" `ADR {s['adr']:.0f}` `ACS {s['acs']:.0f}`")
+    e = discord.Embed(
+        title=title,
+        description="\n".join(lines) or None,
+        colour=(r.tier_color if r.tier >= 3 else None) or VALORANT_RED)
+    e.set_author(name=who, icon_url=r.card_icon or None)
+    if r.tier_icon:
+        e.set_thumbnail(url=r.tier_icon)
+    if r.card_wide:
+        e.set_image(url=r.card_wide)
+    if r.peak_name:
+        peak = f"{r.peak_name} ({r.peak_season})" if r.peak_season else r.peak_name
+        e.add_field(name="피크 랭크", value=peak)
+    footer = " | ".join(x for x in (r.title, r.act_label) if x)
+    if footer:
+        e.set_footer(text=footer)
+    return [e]
+
+
 # 룰렛 연출 예산: 프레임 수 + 결과 1회 = 편집 5회가 채널 편집 한도(5회/5초) 안이어야 함.
 _SPIN_FRAMES = 4
 _SPIN_INTERVAL = 0.55
@@ -400,7 +445,8 @@ class TeamDraftView(_RouletteView):
                    if isinstance(r, Exception)]
         if failed:
             await interaction.followup.send(
-                "이동 실패(음성방을 나갔거나 권한 문제): " + ", ".join(failed), ephemeral=True,
+                "이동하지 못했어요(음성방을 나갔거나 권한 문제): " + ", ".join(failed),
+                ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none())  # 표시이름의 멘션 주입 차단
         else:
             await interaction.followup.send("공격팀과 수비팀 통화방으로 이동했어요.", ephemeral=True)

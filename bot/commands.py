@@ -54,8 +54,70 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 view=views.build_text_view(f"상점 조회에 실패했어요: {e}"), ephemeral=True)
             return
         await db.refresh_cookies(uid, result.cookies, ref)
+        await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
         view = views.StoreView(interaction.user.display_name, result, interaction.user.id)
         view.message = await interaction.followup.send(embeds=view.embeds(), view=view)
+
+    @tree.command(name="랭크", description="VALORANT 랭크 프로필 조회")
+    @app_commands.describe(대상="봇에 계정을 연동한 유저", 닉네임="이름#태그 형식 Riot ID")
+    async def rank(interaction: discord.Interaction,
+                   대상: discord.User | None = None,
+                   닉네임: str | None = None):
+        uid = interaction.user.id
+        if 대상 and 닉네임:
+            await interaction.response.send_message(
+                view=views.build_text_view("대상과 닉네임은 하나만 지정해주세요."),
+                ephemeral=True)
+            return
+        if not await db.exists(uid):
+            await interaction.response.send_message(
+                view=views.build_text_view("먼저 `/계정`에서 로그인해주세요."), ephemeral=True)
+            return
+        kwargs = {}
+        if 대상 and 대상.id != uid:
+            if not await db.exists(대상.id):
+                await interaction.response.send_message(
+                    view=views.build_text_view(
+                        "`/계정`에서 로그인한 유저만 조회할 수 있어요."),
+                    ephemeral=True)
+                return
+            ident = await db.identity(대상.id)
+            if not ident:
+                await interaction.response.send_message(
+                    view=views.build_text_view(
+                        "`/상점`이나 `/랭크`를 한 번 쓴 유저만 조회할 수 있어요."),
+                    ephemeral=True)
+                return
+            kwargs = {"puuid": ident[0], "shard": ident[2]}
+        elif 닉네임:
+            if "#" not in 닉네임.strip().strip("#"):
+                await interaction.response.send_message(
+                    view=views.build_text_view(
+                        "계정을 찾지 못했어요. `이름#태그` 형식을 확인해주세요."),
+                    ephemeral=True)
+                return
+            kwargs = {"riot_name": 닉네임.strip()}
+        await interaction.response.defer()
+        cookies, ref = await db.load_cookies(uid)
+        try:
+            result = await session.fetch_profile(cookies, **kwargs)
+        except session.SessionExpired:
+            await interaction.delete_original_response()
+            await interaction.followup.send(
+                view=views.build_text_view("세션이 만료됐어요. `/계정`에서 다시 로그인해주세요."),
+                ephemeral=True)
+            return
+        except session.StoreError as e:
+            await interaction.delete_original_response()
+            # 세션이 만든 안내문(해요체 완결 문장)은 그대로, 기술 오류만 일반 안내로 감싼다.
+            msg = str(e) if str(e).endswith("요.") else f"조회에 실패했어요: {e}"
+            await interaction.followup.send(
+                view=views.build_text_view(msg), ephemeral=True)
+            return
+        await db.refresh_cookies(uid, result.cookies, ref)
+        if not kwargs:  # 본인 조회 → identity 백필
+            await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
+        await interaction.followup.send(embeds=views.profile_embeds(result))
 
     @tree.command(name="맵추첨", description="발로란트 맵 랜덤 추첨")
     async def map_roulette(interaction: discord.Interaction):
@@ -148,7 +210,7 @@ def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView
 
     btn.callback = on_login
     status = ("상태: **세션 만료**\n다시 로그인해주세요." if expired
-              else "상태: **미연동**\n\n로그인하면 `/상점`으로 오늘 상점을 조회할 수 있어요.")
+              else "상태: **미연동**\n\n로그인하면 `/상점`과 `/랭크`를 쓸 수 있어요.")
     return _account_view(discord.ui.TextDisplay(
         f"## 👤 계정\n{status}\n"
         "⚠️ 비공식 툴이에요. 본인 계정만 자기 책임하에 사용해주세요."), btn)
@@ -207,7 +269,10 @@ async def _do_login(interaction: discord.Interaction, db):
             view=views.build_text_view("❌ 만료됐어요. `/계정`에서 다시 시도해주세요."), attachments=[])
         return
 
-    cookies = await session.exchange(token)
+    cookies, ident = await session.exchange(token)
     await db.save_cookies(interaction.user.id, cookies)
+    if ident:
+        await db.save_identity(interaction.user.id, ident["puuid"],
+                               ident["riot_id"], ident["shard"])
     await interaction.edit_original_response(
-        view=views.build_text_view("✅ 로그인 완료! `/상점`으로 오늘 상점을 확인해보세요."), attachments=[])
+        view=views.build_text_view("✅ 로그인 완료! `/상점`이나 `/랭크`를 써보세요."), attachments=[])

@@ -205,6 +205,97 @@ def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG):
                         ("번들", ""))
 
 
+# ---- 리스트형 메타 (시즌·티어셋): 패치 때만 바뀜 → 버전과 같은 TTL, 파일+메모리 캐시 ----
+_TTL_MEMO = {}  # key -> {"v": data, "t": time}
+
+
+def _ttl_list(session, key: str, url: str, params: dict | None = None) -> list:
+    now = time.time()
+    c = _TTL_MEMO.get(key)
+    if c and now - c["t"] < _VERSION_TTL:
+        return c["v"]
+    os.makedirs(_CACHE_DIR, exist_ok=True)
+    p = os.path.join(_CACHE_DIR, f"{key}.json")
+    try:
+        d = json.load(open(p))
+        if now - d["t"] < _VERSION_TTL:
+            _TTL_MEMO[key] = {"v": d["v"], "t": d["t"]}
+            return d["v"]
+    except Exception:
+        pass
+    r = session.get(url, params=params or {})
+    if r.status_code != 200:
+        if c:
+            return c["v"]  # stale이라도 반환
+        raise RuntimeError(f"{key} 조회 실패: {r.status_code}")
+    data = r.json().get("data") or []
+    _TTL_MEMO[key] = {"v": data, "t": now}
+    try:
+        _atomic_write_json(p, {"v": data, "t": now})
+    except Exception as e:
+        print(f"[valorant-bot] {key} 캐시 저장 실패(무시):", e, flush=True)
+    return data
+
+
+def tier_sets(session) -> list:
+    """경쟁전 티어 세트 전체(에피소드별). 마지막 요소가 현행 세트."""
+    return _ttl_list(session, "tier_sets",
+                     f"{_VA_BASE}/competitivetiers", {"language": DEFAULT_LANG})
+
+
+def seasons(session) -> list:
+    return _ttl_list(session, "seasons",
+                     f"{_VA_BASE}/seasons", {"language": DEFAULT_LANG})
+
+
+def competitive_seasons(session) -> list:
+    """시즌 uuid → 티어셋 uuid 매핑 원천. 언어 무관."""
+    return _ttl_list(session, "comp_seasons", f"{_VA_BASE}/seasons/competitive")
+
+
+def _hex_color(s: str):
+    try:
+        return int((s or "")[:6], 16)
+    except ValueError:
+        return None
+
+
+def title_text(session, uuid: str) -> str:
+    """장착 타이틀 텍스트. 미장착/실패 ""."""
+    if not uuid:
+        return ""
+
+    def _resolve():
+        for base, headers in ((_VA_BASE, None), (_ASTRA_BASE, _ASTRA_HEADERS)):
+            data = _fetch_json(session, f"{base}/playertitles/{uuid}", DEFAULT_LANG,
+                               headers=headers)
+            if data is not None and data["data"].get("titleText"):
+                return data["data"]["titleText"], ""
+        return None
+    # 캐시 파일명이 스킨 meta와 겹치지 않게 uuid 자리에 접두사를 붙인다.
+    return _cached_meta(session, f"title_{uuid}", DEFAULT_LANG, _resolve, ("", ""))[0]
+
+
+def card_arts(session, uuid: str) -> dict:
+    """플레이어 카드 → {icon(128²), wide(452×128)}. 실패 시 빈값(캐시 안 함)."""
+    if not uuid:
+        return {"icon": "", "wide": ""}
+    os.makedirs(_CACHE_DIR, exist_ok=True)
+    cp = os.path.join(_CACHE_DIR, f"card_{uuid}.json")
+    if os.path.exists(cp):
+        return json.load(open(cp))
+    data = _fetch_json(session, f"{_VA_BASE}/playercards/{uuid}", DEFAULT_LANG)
+    if data is None:
+        data = _fetch_json(session, f"{_ASTRA_BASE}/playercards/{uuid}", DEFAULT_LANG,
+                           headers=_ASTRA_HEADERS)
+    if data is None:
+        return {"icon": "", "wide": ""}
+    d = data["data"]
+    m = {"icon": d.get("displayIcon") or "", "wide": d.get("wideArt") or ""}
+    _atomic_write_json(cp, m)
+    return m
+
+
 # ---- 컨텐츠 티어 (스킨 레벨 UUID → 대표색/이름/아이콘) ----
 # skinlevels 단건엔 티어가 없어, skins의 levels[]+contentTierUuid로 매핑을 만든다.
 

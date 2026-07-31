@@ -26,6 +26,11 @@ class StoreDB:
                 "CREATE TABLE IF NOT EXISTS accounts("
                 "discord_user_id INTEGER PRIMARY KEY, "
                 "ssid_enc BLOB NOT NULL, updated_at TEXT NOT NULL)")
+            async with db.execute("PRAGMA table_info(accounts)") as cur:
+                cols = {row[1] for row in await cur.fetchall()}
+            for col in ("puuid", "riot_id", "shard"):
+                if col not in cols:
+                    await db.execute(f"ALTER TABLE accounts ADD COLUMN {col} TEXT")
             await db.commit()
         os.chmod(self._path, 0o600)
 
@@ -74,6 +79,27 @@ class StoreDB:
         if not isinstance(data, list):
             data = riot_auth.legacy_cookies(raw)
         return data, row[0]
+
+    async def save_identity(self, uid: int, puuid: str, riot_id: str, shard: str):
+        """본인 조회/로그인 성공 시 백필. puuid 없으면 무시(불완전 데이터로 덮지 않는다)."""
+        if not puuid:
+            return
+        async with aiosqlite.connect(self._path) as db:
+            await db.execute(
+                "UPDATE accounts SET puuid=?, riot_id=?, shard=? WHERE discord_user_id=?",
+                (puuid, riot_id, shard, uid))
+            await db.commit()
+
+    async def identity(self, uid: int) -> tuple | None:
+        """(puuid, riot_id, shard). 미연동이거나 백필 전(puuid 없음)이면 None."""
+        async with aiosqlite.connect(self._path) as db:
+            async with db.execute(
+                    "SELECT puuid, riot_id, shard FROM accounts WHERE discord_user_id=?",
+                    (uid,)) as cur:
+                row = await cur.fetchone()
+        if not row or not row[0]:
+            return None
+        return (row[0], row[1] or "", row[2] or "")
 
     async def delete(self, uid: int):
         async with aiosqlite.connect(self._path) as db:

@@ -68,6 +68,9 @@ class _DB:
     async def refresh_cookies(self, uid, cookies, ref):
         pass
 
+    async def save_identity(self, uid, puuid, riot_id, shard):
+        pass
+
 
 class _CaptureView(views._ExpiringView):
     last = None
@@ -104,6 +107,9 @@ def test_map_command_anchor_is_bot_editable(monkeypatch):
 def test_store_command_anchor_is_bot_editable(monkeypatch):
     class _Result:
         cookies = []
+        puuid = "PU"
+        riot_id = "몽실#KR1"
+        shard = "kr"
 
     async def _store(ck):
         return _Result()
@@ -117,3 +123,155 @@ def test_anchor_setter_accepts_none():
     v = _CaptureView()
     v.message = None
     assert v.message is None
+
+
+# ---- /랭크 ----
+
+class _RankResponse:
+    def __init__(self):
+        self.sent = []       # (뷰 텍스트, ephemeral)
+        self.deferred = False
+
+    async def defer(self, ephemeral=False):
+        self.deferred = True
+
+    async def send_message(self, view=None, ephemeral=False, **kw):
+        self.sent.append((str(view.to_components()) if view else "", ephemeral))
+
+
+class _RankFollowup:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, **kw):
+        self.sent.append(kw)
+        return _Webhook()
+
+
+class _Member:
+    def __init__(self, uid):
+        self.id = uid
+        self.display_name = f"유저{uid}"
+
+
+class _RankInteraction:
+    def __init__(self, uid=7):
+        self.response = _RankResponse()
+        self.followup = _RankFollowup()
+        self.user = _Member(uid)
+        self.deleted = False
+
+    async def delete_original_response(self):
+        self.deleted = True
+
+
+class _RankDB:
+    def __init__(self, linked=(7,), idents=None):
+        self.linked = set(linked)
+        self.idents = idents or {}
+        self.saved = []
+
+    async def exists(self, uid):
+        return uid in self.linked
+
+    async def load_cookies(self, uid):
+        return ["ck"], b"ref"
+
+    async def refresh_cookies(self, uid, cookies, ref):
+        pass
+
+    async def identity(self, uid):
+        return self.idents.get(uid)
+
+    async def save_identity(self, uid, puuid, riot_id, shard):
+        self.saved.append((uid, puuid, riot_id, shard))
+
+
+def _rank_cmd(db):
+    tree = _Tree()
+    cmds.setup_commands(tree, db)
+    return tree.cmds["랭크"]
+
+
+def test_rank_requires_link():
+    it = _RankInteraction(uid=99)  # 미연동
+    asyncio.run(_rank_cmd(_RankDB())(it))
+    assert "먼저 `/계정`" in it.response.sent[0][0]
+    assert it.response.sent[0][1] is True  # ephemeral
+
+
+def test_rank_both_options_rejected(monkeypatch):
+    called = {"n": 0}
+
+    async def _boom(*a, **k):
+        called["n"] += 1
+
+    monkeypatch.setattr(cmds.session, "fetch_profile", _boom)
+    it = _RankInteraction()
+    asyncio.run(_rank_cmd(_RankDB())(it, 대상=_Member(8), 닉네임="a#b"))
+    assert "하나만" in it.response.sent[0][0]
+    assert called["n"] == 0
+
+
+def test_rank_mention_not_linked():
+    it = _RankInteraction()
+    asyncio.run(_rank_cmd(_RankDB(linked=(7,)))(it, 대상=_Member(8)))
+    assert "`/계정`에서 로그인한 유저만 조회할 수 있어요" in it.response.sent[0][0]
+
+
+def test_rank_mention_before_backfill():
+    it = _RankInteraction()
+    db = _RankDB(linked=(7, 8))  # 연동은 됐지만 identity 백필 전
+    asyncio.run(_rank_cmd(db)(it, 대상=_Member(8)))
+    assert "한 번 쓴 유저만 조회할 수 있어요" in it.response.sent[0][0]
+
+
+def test_rank_nickname_format():
+    it = _RankInteraction()
+    asyncio.run(_rank_cmd(_RankDB())(it, 닉네임="태그없는닉"))
+    assert "이름#태그" in it.response.sent[0][0]
+
+
+def test_rank_self_backfills_and_sends_embeds(monkeypatch):
+    from src.profile import ProfileResult
+    got = {}
+
+    async def _profile(cookies, **kw):
+        got.update(kw or {"self": True})
+        return ProfileResult(riot_id="몽실#KR1", puuid="PU", shard="kr",
+                             tier=24, tier_name="불멸 1", cookies=[{"name": "ssid"}])
+
+    monkeypatch.setattr(cmds.session, "fetch_profile", _profile)
+    it = _RankInteraction()
+    db = _RankDB()
+    asyncio.run(_rank_cmd(db)(it))
+    assert it.response.deferred
+    assert db.saved == [(7, "PU", "몽실#KR1", "kr")]  # 본인 조회 백필
+    assert "embeds" in it.followup.sent[0]
+
+
+def test_rank_mention_passes_identity(monkeypatch):
+    from src.profile import ProfileResult
+    got = {}
+
+    async def _profile(cookies, **kw):
+        got.update(kw)
+        return ProfileResult(riot_id="남#KR1", puuid="P8", shard="ap")
+
+    monkeypatch.setattr(cmds.session, "fetch_profile", _profile)
+    it = _RankInteraction()
+    db = _RankDB(linked=(7, 8), idents={8: ("P8", "남#KR1", "ap")})
+    asyncio.run(_rank_cmd(db)(it, 대상=_Member(8)))
+    assert got == {"puuid": "P8", "shard": "ap"}
+    assert db.saved == []  # 타인 조회는 백필 안 함
+
+
+def test_rank_expired_session(monkeypatch):
+    async def _profile(cookies, **kw):
+        raise cmds.session.SessionExpired("만료")
+
+    monkeypatch.setattr(cmds.session, "fetch_profile", _profile)
+    it = _RankInteraction()
+    asyncio.run(_rank_cmd(_RankDB())(it))
+    assert it.deleted  # 공개 defer 흔적 제거
+    assert it.followup.sent[0]["ephemeral"] is True

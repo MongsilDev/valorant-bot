@@ -79,7 +79,8 @@ def test_legacy_ssid_row_is_promoted_on_read(tmp_path):
     asyncio.run(go())
     legacy = Fernet(key.encode()).encrypt(b"LEGACY_SSID")
     conn = sqlite3.connect(path)
-    conn.execute("INSERT INTO accounts VALUES(?,?,?)", (5, legacy, "2026-07-24"))
+    conn.execute("INSERT INTO accounts(discord_user_id, ssid_enc, updated_at) "
+                 "VALUES(?,?,?)", (5, legacy, "2026-07-24"))
     conn.commit()
 
     async def check():
@@ -89,6 +90,43 @@ def test_legacy_ssid_row_is_promoted_on_read(tmp_path):
         assert ref == legacy
 
     asyncio.run(check())
+
+
+def test_identity_roundtrip(tmp_path):
+    db = _db(tmp_path)
+
+    async def go():
+        await db.init()
+        await db.save_cookies(1, _CK)
+        assert await db.identity(1) is None  # 백필 전
+        await db.save_identity(1, "puuid-1", "몽실#KR1", "kr")
+        assert await db.identity(1) == ("puuid-1", "몽실#KR1", "kr")
+        assert await db.identity(2) is None  # 미연동
+        await db.save_identity(1, "", "x", "x")  # puuid 없는 저장은 무시
+        assert await db.identity(1) == ("puuid-1", "몽실#KR1", "kr")
+
+    asyncio.run(go())
+
+
+def test_identity_migration_old_schema(tmp_path):
+    # 구 스키마 DB에 init()을 다시 돌려도 컬럼이 추가되고 기존 행이 살아있다.
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE accounts(discord_user_id INTEGER PRIMARY KEY, "
+                 "ssid_enc BLOB NOT NULL, updated_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO accounts VALUES(7, x'00', '2026-01-01')")
+    conn.commit()
+    conn.close()
+    db = StoreDB(path, Fernet.generate_key().decode())
+
+    async def go():
+        await db.init()
+        assert await db.identity(7) is None
+        await db.save_identity(7, "p", "n#t", "ap")
+        assert await db.identity(7) == ("p", "n#t", "ap")
+        assert await db.updated_at(7) == "2026-01-01"
+
+    asyncio.run(go())
 
 
 def test_refresh_cas_keeps_updated_at_and_never_resurrects(tmp_path):

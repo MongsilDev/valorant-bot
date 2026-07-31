@@ -207,3 +207,64 @@ def test_team_result_embed_lists_both_teams_with_tier():
     assert "P5 (골드)" in e.fields[1].value
     # 티어합 같은 밸런스 숫자는 화면에 넣지 않는다.
     assert "25" not in e.fields[0].value
+
+
+def _full_profile():
+    from src.profile import ProfileResult
+    return ProfileResult(
+        riot_id="몽실#KR1", tier=25, tier_name="불멸 2", tier_icon="http://t",
+        tier_color=0xBB3D65, rr=87, leaderboard=123,
+        peak_name="불멸 3", peak_season="V25 액트 II",
+        games=31, wins=18, level=142, title="전장의 지배자",
+        card_icon="http://c", card_wide="http://w",
+        act_label="V26 액트 IV",
+        stats={"kd": 1.463, "hs": 34.62, "adr": 193.4, "acs": 295.7, "games": 17},
+        results=["l", "l", "w", "w", "d"])
+
+
+def test_profile_embed_full():
+    es = views.profile_embeds(_full_profile())
+    assert len(es) == 1
+    e = es[0]
+    # 전적 사이트 공통 위계: 닉+레벨은 author, 티어+RR(+리더보드)은 title 최대 강조.
+    assert e.author.name == "몽실#KR1  Lv.142"
+    assert e.author.icon_url == "http://c"
+    assert e.title == "불멸 2  87 RR  #123"
+    assert e.description == ("18승 13패 (58%)\n"
+                             "🟥🟥🟩🟩⬜\n"
+                             "`KD 1.46` `HS 34.6%` `ADR 193` `ACS 296`")
+    assert e.thumbnail.url == "http://t"      # 티어 엠블럼이 시각 중심
+    assert e.image.url == "http://w"          # 카드 wideArt 배너
+    assert e.colour.value == 0xBB3D65
+    assert [(f.name, f.value) for f in e.fields] == [("피크 랭크", "불멸 3 (V25 액트 II)")]
+    assert e.footer.text == "전장의 지배자 | V26 액트 IV"
+
+
+def test_profile_embed_unranked_minimal():
+    from src.profile import ProfileResult
+    r = ProfileResult(riot_id="새싹#KR1", tier=0, tier_name="랭크 없음",
+                      tier_icon="http://t0", tier_color=0xFFFFFF)
+    es = views.profile_embeds(r)
+    assert len(es) == 1
+    e = es[0]
+    assert e.author.name == "새싹#KR1"        # 레벨 없으면 닉만
+    assert e.title == "랭크 없음"             # 언랭은 RR 표기 없음
+    assert e.colour.value == views.VALORANT_RED  # 언랭 흰색 대신 브랜드색
+    assert e.description is None
+    assert e.fields == []
+    assert e.footer.text is None
+
+
+def test_profile_embed_other_player_no_self_only_info():
+    # 타인 조회: 카드·레벨·칭호 없음 → author 아이콘·배너·footer 칭호 생략.
+    from src.profile import ProfileResult
+    r = ProfileResult(riot_id="남#KR1", tier=14, tier_name="골드 3",
+                      tier_icon="http://t14", tier_color=0xECCE56, rr=12,
+                      games=17, wins=6, act_label="V26 액트 IV")
+    e = views.profile_embeds(r)[0]
+    assert e.author.name == "남#KR1"
+    assert e.author.icon_url is None
+    assert e.title == "골드 3  12 RR"
+    assert e.description == "6승 11패 (35%)"
+    assert e.image.url is None
+    assert e.footer.text == "V26 액트 IV"

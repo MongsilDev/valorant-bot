@@ -107,14 +107,22 @@ def _pd_headers(tokens: TokenSet, client_version: str) -> dict:
     }
 
 
-def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
-                         client_version: str) -> str:
-    """장착 플레이어 카드 UUID. 없으면 ""."""
+def fetch_loadout_identity(session, tokens: TokenSet, puuid: str, shard: str,
+                           client_version: str) -> dict:
+    """장착 카드와 타이틀 UUID {"card","title"}. 본인 전용."""
     r = session.get(
         f"https://pd.{shard}.a.pvp.net/personalization/v2/players/{puuid}/playerloadout",
         headers=_pd_headers(tokens, client_version))
     r.raise_for_status()
-    return (r.json().get("Identity") or {}).get("PlayerCardID") or ""
+    ident = r.json().get("Identity") or {}
+    return {"card": ident.get("PlayerCardID") or "",
+            "title": ident.get("PlayerTitleID") or ""}
+
+
+def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
+                         client_version: str) -> str:
+    """장착 플레이어 카드 UUID. 없으면 ""."""
+    return fetch_loadout_identity(session, tokens, puuid, shard, client_version)["card"]
 
 
 def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:

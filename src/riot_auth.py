@@ -225,8 +225,8 @@ def exchange_login_token(login_token: str) -> TokenSet:
     if r2.status_code != 200:
         raise RuntimeError(f"authorization 실패: {r2.status_code} {r2.text[:120]}")
     uri = r2.json()["response"]["parameters"]["uri"]
-    return TokenSet(access_token=_token_from_uri(uri), ssid=_ssid_of(s),
-                    cookies=dump_cookies(s))
+    return TokenSet(access_token=_token_from_uri(uri), id_token=_id_token_from_uri(uri),
+                    ssid=_ssid_of(s), cookies=dump_cookies(s))
 
 
 def login_via_qr(session, country_code: str = "ko-KR", qr_url_file: str = None,
