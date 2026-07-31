@@ -11,6 +11,8 @@ KC_GOLD = 0xE6C34C
 # 시작 시 client가 VP/KC 애플리케이션 이모지 마크업(`<:vp:id>`)을 채운다. 없으면 텍스트 폴백.
 VP_EMOJI = ""
 KC_EMOJI = ""
+# 티어명 → 앱 이모지 마크업. 역시 client가 채우고, 빈 값이면 "(티어명)" 텍스트 폴백.
+TIER_EMOJIS: dict = {}
 
 
 def vp_label() -> str:
@@ -391,8 +393,12 @@ class TeamDraftView(_RouletteView):
         self.defense = []
 
     def _team_lines(self, ids: list) -> str:
-        return "\n".join(f"{self.meta[i][0]} ({self.meta[i][1]})"
-                         for i in sorted(ids, key=lambda x: -self.weights[x]))
+        lines = []
+        for i in sorted(ids, key=lambda x: -self.weights[x]):
+            name, tier = self.meta[i]
+            emoji = TIER_EMOJIS.get(tier, "")
+            lines.append(f"{emoji} {name}" if emoji else f"{name} ({tier})")
+        return "\n".join(lines)
 
     def _spin_embed(self, side_a: list, side_b: list) -> discord.Embed:
         e = team_spin_embed()
