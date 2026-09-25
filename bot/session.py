@@ -133,8 +133,10 @@ def _reauth(s, cookies):
     """쿠키 재인증 → TokenSet(access_token, id_token, 회전된 cookies). 실패는 곧 재로그인 필요."""
     try:
         return riot_auth.reauth(s, cookies)
+    except ValueError as e:
+        raise SessionExpired(str(e)) from e
     except Exception as e:
-        raise SessionExpired(str(e))
+        raise StoreError(f"재인증 실패: {e}") from e
 
 
 def _riot_id(info: dict) -> str:
@@ -273,7 +275,7 @@ def _authenticate(s, cookies) -> _AuthCtx:
     except SessionExpired:
         raise
     except Exception as e:
-        raise StoreError(str(e))
+        raise StoreError(str(e)) from e
 
     return _AuthCtx(tokens=TokenSet(access_token=access, entitlements_token=ent),
                     puuid=puuid, shard=shard, ver=ver,
@@ -357,7 +359,7 @@ def _fetch_store_body(ctx: _AuthCtx) -> StoreResult:
                 futures = [ex.submit(ts.call, _daily_skin, o) for o in offers]
                 skins = [f.result() for f in futures]
             except Exception as e:
-                raise StoreError(str(e))
+                raise StoreError(str(e)) from e
 
             # 선택 상점은 각각 독립 best-effort. 항목 해석은 위 풀에서 병렬로 돈다.
             night, night_rem = _safe("야시장", lambda: _night_section(ex, ts, raw), ([], 0))
@@ -402,7 +404,7 @@ def _fetch_account_sync(cookies) -> AccountInfo:
         except SessionExpired:
             raise
         except Exception as e:
-            raise StoreError(str(e))
+            raise StoreError(str(e)) from e
         shard = riot_auth.fetch_shard(s, access, reauthed.id_token)
 
         def _card():
@@ -476,7 +478,7 @@ def _probe_mmr(ts, ctx, target, shard_hint):
         except LookupError:
             continue
         except Exception as e:
-            raise StoreError(str(e))
+            raise StoreError(str(e)) from e
         if profile.has_competitive(mmr):
             return mmr, sh
         if fallback is None:

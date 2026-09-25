@@ -4,11 +4,25 @@ import logging
 import time
 
 import discord
+import httpx
 from discord import app_commands
 
 from bot import session, teams, views
 
 log = logging.getLogger("valorant-bot.commands")
+
+# 원인 없는 StoreError는 사용자 안내 결과라 기록 생략
+_EXPECTED_CAUSES = (httpx.HTTPError, RuntimeError, ValueError, OSError)
+
+
+def _log_store_error(label: str, e: Exception) -> None:
+    cause = e.__cause__
+    if cause is None:
+        return
+    if isinstance(cause, _EXPECTED_CAUSES):
+        log.warning("%s 실패: %s", label, e, exc_info=True)
+    else:
+        log.exception("%s 중 예외: %s", label, e)
 
 
 def setup_commands(tree: app_commands.CommandTree, db):
@@ -50,6 +64,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 ephemeral=True)
             return
         except session.StoreError as e:
+            _log_store_error("상점 조회", e)
             await interaction.delete_original_response()
             await interaction.followup.send(
                 view=views.build_text_view(f"상점 조회에 실패했어요: {e}"), ephemeral=True)
@@ -109,6 +124,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 ephemeral=True)
             return
         except session.StoreError as e:
+            _log_store_error("랭크 조회", e)
             await interaction.delete_original_response()
             # 세션이 만든 안내문(해요체 완결 문장)은 그대로, 기술 오류만 일반 안내로 감싼다.
             msg = str(e) if str(e).endswith("요.") else f"조회에 실패했어요: {e}"
@@ -186,7 +202,8 @@ async def _send_account(interaction: discord.Interaction, db):
         await interaction.followup.send(view=_account_logged_out_view(db, expired=True),
                                         ephemeral=True)
         return
-    except session.StoreError:
+    except session.StoreError as e:
+        _log_store_error("계정 조회", e)
         info = session.AccountInfo()  # 일시 오류면 요약 없이 기본 연동 화면
     await db.refresh_cookies(uid, info.cookies, ref)
     view = _account_logged_in_view(db, await db.updated_at(uid), info)
@@ -260,12 +277,13 @@ async def _do_login(interaction: discord.Interaction, db):
         except RuntimeError:
             break  # QR 세션 만료/무효 = 진짜 종료
         except Exception as e:
-            log.warning("폴링 일시 오류(재시도): %s", e)
+            log.debug("폴링 일시 오류(재시도): %s", e)
             continue  # 만료로 오인 금지
         if token:
             break
 
     if not token:
+        log.info("QR 로그인 만료: user=%s", interaction.user.id)
         await interaction.edit_original_response(
             view=views.build_text_view("❌ 만료됐어요. `/계정`에서 다시 시도해주세요."), attachments=[])
         return
@@ -275,5 +293,6 @@ async def _do_login(interaction: discord.Interaction, db):
     if ident:
         await db.save_identity(interaction.user.id, ident["puuid"],
                                ident["riot_id"], ident["shard"])
+    log.info("QR 로그인 완료: user=%s", interaction.user.id)
     await interaction.edit_original_response(
         view=views.build_text_view("✅ 로그인 완료! `/상점`이나 `/랭크`를 써보세요."), attachments=[])

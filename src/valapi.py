@@ -1,10 +1,13 @@
 import json
+import logging
 import os
 import tempfile
 import threading
 import time
 
 from src.models import SkinMeta
+
+log = logging.getLogger("valorant-bot.valapi")
 
 _CACHE_DIR = ".cache"
 DEFAULT_LANG = "ko-KR"
@@ -76,7 +79,7 @@ def client_version(session) -> str:
         os.makedirs(_CACHE_DIR, exist_ok=True)
         _atomic_write_json(p, {"v": v, "t": now})
     except Exception as e:
-        print("[valorant-bot] 버전 캐시 저장 실패(무시):", e, flush=True)
+        log.warning("버전 캐시 저장 실패(무시): %s", e)
     return v
 
 
@@ -123,10 +126,10 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
         data = _fetch_json(session, f"{_ASTRA_BASE}/weapons/skinlevels/{uuid}", lang,
                            headers=_ASTRA_HEADERS)
         if data is not None:
-            print(f"[valorant-bot] astra 폴백 해석: skinlevels/{uuid}", flush=True)
+            log.info("astra 폴백 해석: skinlevels/%s", uuid)
     # 실패 응답을 캐시하면 영구 오염이라 폴백만 준다.
     if data is None:
-        print(f"[valorant-bot] 스킨 해석 실패(캐시 안 함): {uuid}", flush=True)
+        log.warning("스킨 해석 실패(캐시 안 함): %s", uuid)
         return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
     _atomic_write_json(cpath, data)
     return parse_skinlevel(data)
@@ -160,7 +163,7 @@ def _va_meta(session, path: str, uuid: str, lang: str):
         if not name:
             continue
         if base == _ASTRA_BASE:
-            print(f"[valorant-bot] astra 폴백 해석: {path}/{uuid}", flush=True)
+            log.info("astra 폴백 해석: %s/%s", path, uuid)
         icon = d.get("displayIcon") or d.get("largeArt") or d.get("smallArt") or ""
         return name, icon
     return None
@@ -233,7 +236,7 @@ def _ttl_list(session, key: str, url: str, params: dict | None = None) -> list:
     try:
         _atomic_write_json(p, {"v": data, "t": now})
     except Exception as e:
-        print(f"[valorant-bot] {key} 캐시 저장 실패(무시):", e, flush=True)
+        log.warning("%s 캐시 저장 실패(무시): %s", key, e)
     return data
 
 
@@ -363,7 +366,7 @@ def _tier_rebuild(session) -> dict:
         try:
             memo = build_tier_index(session)
         except Exception as e:
-            print("[valorant-bot] 티어 인덱스 재빌드 실패:", e, flush=True)
+            log.warning("티어 인덱스 재빌드 실패: %s", e)
             return _TIER_MEMO or {}
         _atomic_write_json(os.path.join(_CACHE_DIR, _TIER_PATH), memo)
         _TIER_MEMO = memo

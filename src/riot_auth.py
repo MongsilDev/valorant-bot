@@ -1,11 +1,14 @@
 import base64
 import json
+import logging
 import os
 import re
 import time
 import uuid as _uuid
 
 from src.models import TokenSet
+
+log = logging.getLogger("valorant-bot.riot_auth")
 
 # QR/Identity 플로우는 rso-authenticator, rso-auth UA를 기대한다
 _UA_AUTHENTICATOR = "RiotGamesApi/24.9.1.4445 rso-authenticator (Windows;10;;Professional, x64) riot_client/0"
@@ -68,6 +71,8 @@ def reauth(session, cookies) -> TokenSet:
     }
     r = session.get("https://auth.riotgames.com/authorize", params=params, follow_redirects=False)
     loc = r.headers.get("location", "")
+    if r.status_code >= 500 or r.status_code == 429:
+        raise RuntimeError(f"reauth 서버 오류: status={r.status_code}")
     if "access_token" not in loc:
         raise ValueError(f"reauth 실패(쿠키 만료/무효?): status={r.status_code} loc={loc[:120]}")
     return TokenSet(access_token=_token_from_uri(loc), id_token=_id_token_from_uri(loc),
@@ -136,7 +141,7 @@ def fetch_shard(session, access_token: str, id_token: str = "") -> str:
         try:
             region = _pas_region(session, access_token, id_token)
         except Exception as e:
-            print("[valorant-bot] PAS 지역 조회 실패:", e, flush=True)
+            log.warning("PAS 지역 조회 실패: %s", e)
     if not region:
         region = _CLUSTER_TO_REGION.get(str(dat.get("c", "")).lower(), "")
     return _REGION_TO_SHARD.get(region, region or "na")

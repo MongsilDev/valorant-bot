@@ -6,11 +6,14 @@
 """
 import datetime
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 
 from src import valapi
 from src.store import _pd_headers
+
+log = logging.getLogger("valorant-bot.profile")
 
 MATCH_QUEUES = {"competitive", "unrated", "swiftplay", ""}  # ""=커스텀(내전)
 MATCH_WINDOW = 20  # match-history 요청당 최대 20
@@ -268,7 +271,7 @@ def save_match_cache(puuid: str, entries: dict) -> None:
     try:
         valapi._atomic_write_json(_match_cache_path(puuid), entries)
     except Exception as e:
-        print("[valorant-bot] 매치 캐시 저장 실패(무시):", e, flush=True)
+        log.warning("매치 캐시 저장 실패(무시): %s", e)
 
 
 def resolve_alias(session, access_token, name, tag) -> str:
