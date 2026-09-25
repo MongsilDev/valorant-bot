@@ -1,5 +1,7 @@
 import asyncio
+import logging
 import os
+import sys
 
 import discord
 import httpx
@@ -10,6 +12,8 @@ from bot import views
 from bot.commands import setup_commands
 from bot.store_db import StoreDB
 from src import store
+
+log = logging.getLogger("valorant-bot.client")
 
 # discord.py 로깅을 LoggingIntegration이 자동 수집한다. 재시도되는 네트워크 예외는 뺀다.
 _NOISE_EXC_NAMES = (
@@ -64,7 +68,7 @@ async def _load_app_emojis(client, icons: dict) -> dict:
     try:
         existing = {em.name: str(em) for em in await client.fetch_application_emojis()}
     except Exception as e:
-        print("[valorant-bot] 이모지 목록 조회 실패(텍스트 폴백):", e, flush=True)
+        log.warning("이모지 목록 조회 실패(텍스트 폴백): %s", e)
         existing = {}
     out = {}
     for name, url in icons.items():
@@ -79,7 +83,7 @@ async def _load_app_emojis(client, icons: dict) -> dict:
             em = await client.create_application_emoji(name=name, image=img)
             out[name] = str(em)
         except Exception as e:
-            print(f"[valorant-bot] {name} 이모지 준비 실패(텍스트 폴백):", e, flush=True)
+            log.warning("%s 이모지 준비 실패(텍스트 폴백): %s", name, e)
             out[name] = ""
     return out
 
@@ -96,6 +100,14 @@ def _load_env():
 
 def run():
     _load_env()
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+        stream=sys.stdout,
+    )
+    logging.getLogger("valorant-bot").setLevel(logging.INFO)
+    logging.getLogger("discord").setLevel(logging.INFO)
     sentry_sdk.init(
         dsn=os.environ.get("SENTRY_DSN", ""),
         traces_sample_rate=0.1,
@@ -122,7 +134,7 @@ def run():
         try:
             tier_urls = await asyncio.to_thread(_tier_icon_urls)
         except Exception as e:
-            print("[valorant-bot] 티어 아이콘 목록 실패(기존 이모지만 재사용):", e, flush=True)
+            log.warning("티어 아이콘 목록 실패(기존 이모지만 재사용): %s", e)
         icons = dict(_CURRENCY_ICONS)
         icons |= {name: tier_urls.get(name, "") for name in _TIER_EMOJI_NAMES.values()}
         emojis = await _load_app_emojis(client, icons)
@@ -138,6 +150,6 @@ def run():
             await tree.sync(guild=g)
         else:
             await tree.sync()
-        print(f"[valorant-bot] 로그인: {client.user} (명령 동기화 완료)", flush=True)
+        log.info("로그인: %s (명령 동기화 완료)", client.user)
 
-    client.run(token)
+    client.run(token, log_handler=None)

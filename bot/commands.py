@@ -1,12 +1,14 @@
 import asyncio
 import io
+import logging
 import time
 
 import discord
-import sentry_sdk
 from discord import app_commands
 
 from bot import session, teams, views
+
+log = logging.getLogger("valorant-bot.commands")
 
 
 def setup_commands(tree: app_commands.CommandTree, db):
@@ -15,9 +17,8 @@ def setup_commands(tree: app_commands.CommandTree, db):
     async def on_command_error(interaction: discord.Interaction,
                                error: app_commands.AppCommandError):
         # defer 후 죽으면 사용자에게 '응답 없음'으로 남는다.
-        print(f"[valorant-bot] 명령 오류({interaction.command and interaction.command.name}):",
-              error, flush=True)
-        sentry_sdk.capture_exception(error)
+        log.error("명령 오류(%s): %s", interaction.command and interaction.command.name, error,
+                  exc_info=error)
         msg = views.build_text_view("오류가 발생했어요. 잠시 후 다시 시도해주세요.")
         try:
             if interaction.response.is_done():
@@ -259,7 +260,7 @@ async def _do_login(interaction: discord.Interaction, db):
         except RuntimeError:
             break  # QR 세션 만료/무효 = 진짜 종료
         except Exception as e:
-            print("[valorant-bot] 폴링 일시 오류(재시도):", e, flush=True)
+            log.warning("폴링 일시 오류(재시도): %s", e)
             continue  # 만료로 오인 금지
         if token:
             break

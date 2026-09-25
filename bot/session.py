@@ -2,6 +2,7 @@ import asyncio
 import concurrent.futures as cf
 import dataclasses
 import io
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
@@ -10,6 +11,8 @@ from src.http import new_session
 from src import profile, riot_auth, store, valapi
 from src.models import TokenSet
 from src.profile import ProfileResult
+
+log = logging.getLogger("valorant-bot.session")
 
 
 class SessionExpired(Exception):
@@ -117,7 +120,7 @@ def _safe(label: str, fn, default):
     try:
         return fn()
     except Exception as e:
-        print(f"[valorant-bot] {label} 조회 실패(생략):", e, flush=True)
+        log.warning("%s 조회 실패(생략): %s", label, e)
         return default
 
 
@@ -235,7 +238,7 @@ def _fetch_store_sync(cookies) -> StoreResult:
             return _fetch_store_body(ctx)
         except Exception as e:
             # 캐시 토큰의 만료/거절 여부는 전체 재인증 경로가 다시 판정한다.
-            print(f"[valorant-bot] 캐시 토큰 경로 실패, 재인증으로 재시도: {e}", flush=True)
+            log.warning("캐시 토큰 경로 실패, 재인증으로 재시도: %s", e)
             _drop_auth(cookies)
     s = new_session()
     try:
@@ -503,7 +506,7 @@ def _collect_matches(ts, ctx, target, shard) -> list:
             try:
                 got = f.result()
             except Exception as e:
-                print(f"[valorant-bot] 매치 조회 실패(생략) {m}:", e, flush=True)
+                log.warning("매치 조회 실패(생략) %s: %s", m, e)
                 continue
             if got:
                 cache[m] = got
@@ -634,7 +637,7 @@ def _fetch_maps_sync() -> list:
         return valapi.standard_maps(s)
     except Exception as e:
         # 전송계층 예외(접속 불가 등)도 빈 리스트로: commands의 안내 문구 경로를 태운다.
-        print("[valorant-bot] 맵 목록 조회 실패:", e, flush=True)
+        log.warning("맵 목록 조회 실패: %s", e)
         return []
     finally:
         s.close()
@@ -668,7 +671,7 @@ def _riot_logout_sync(cookies) -> None:
         riot_auth.load_cookies(s, cookies)
         s.get("https://auth.riotgames.com/logout")
     except Exception as e:
-        print("[valorant-bot] Riot 세션 종료 실패(무시):", e, flush=True)
+        log.warning("Riot 세션 종료 실패(무시): %s", e)
     finally:
         s.close()
 
@@ -693,7 +696,7 @@ def _exchange_sync(login_token: str):
         finally:
             s.close()
     except Exception as e:
-        print("[valorant-bot] 로그인 identity 조회 실패(백필로 대체):", e, flush=True)
+        log.warning("로그인 identity 조회 실패(백필로 대체): %s", e)
         ident = {}
     if not ident.get("puuid"):
         ident = {}
