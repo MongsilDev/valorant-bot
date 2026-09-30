@@ -598,6 +598,30 @@ def test_probe_skips_bad_hint_and_survives_connect_error(monkeypatch):
     assert r.shard == "ap"
 
 
+def test_probe_all_connect_errors_raise_store_error(monkeypatch):
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+
+    def _mmr(*a):
+        raise session.httpx.ConnectError("boom")
+
+    monkeypatch.setattr(session.profile, "fetch_mmr", _mmr)
+    with pytest.raises(session.StoreError) as ei:
+        asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}],
+                                          riot_name="남#KR1"))
+    assert ei.value.user_message == ""
+
+
+def test_user_facing_store_error_has_message(monkeypatch):
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+    monkeypatch.setattr(session.profile, "resolve_alias", lambda s, a, n, t: "")
+    with pytest.raises(session.StoreError) as ei:
+        asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}],
+                                          riot_name="없는#계정"))
+    assert ei.value.user_message.endswith("확인해주세요.")
+
+
 def test_loadout_404_cross_checks_other_shards():
     calls = []
 

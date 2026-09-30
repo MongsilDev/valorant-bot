@@ -11,15 +11,14 @@ from bot import session, teams, views
 
 log = logging.getLogger("valorant-bot.commands")
 
-# 원인 없는 StoreError는 사용자 안내 결과라 기록 생략
 _EXPECTED_CAUSES = (httpx.HTTPError, RuntimeError, ValueError, OSError)
 
 
 def _log_store_error(label: str, e: Exception) -> None:
+    if getattr(e, "user_message", ""):
+        return  # 사용자 안내로 끝나는 결과라 기록 생략
     cause = e.__cause__
-    if cause is None:
-        return
-    if isinstance(cause, _EXPECTED_CAUSES):
+    if cause is None or isinstance(cause, _EXPECTED_CAUSES):
         log.warning("%s 실패: %s", label, e, exc_info=True)
     else:
         log.exception("%s 중 예외: %s", label, e)
@@ -66,8 +65,8 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.StoreError as e:
             _log_store_error("상점 조회", e)
             await interaction.delete_original_response()
-            await interaction.followup.send(
-                view=views.build_text_view(f"상점 조회에 실패했어요: {e}"), ephemeral=True)
+            msg = e.user_message or "상점을 불러오지 못했어요. 잠시 후 다시 시도해주세요."
+            await interaction.followup.send(view=views.build_text_view(msg), ephemeral=True)
             return
         await db.refresh_cookies(uid, result.cookies, ref)
         await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
@@ -126,8 +125,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.StoreError as e:
             _log_store_error("랭크 조회", e)
             await interaction.delete_original_response()
-            # 세션이 만든 안내문(해요체 완결 문장)은 그대로, 기술 오류만 일반 안내로 감싼다.
-            msg = str(e) if str(e).endswith("요.") else f"조회에 실패했어요: {e}"
+            msg = e.user_message or "프로필을 불러오지 못했어요. 잠시 후 다시 시도해주세요."
             await interaction.followup.send(
                 view=views.build_text_view(msg), ephemeral=True)
             return

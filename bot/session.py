@@ -22,7 +22,14 @@ class SessionExpired(Exception):
 
 
 class StoreError(Exception):
-    """세션 만료가 아닌 실패. 상점과 계정 조회, 토큰 교환이 함께 쓴다."""
+    """세션 만료가 아닌 실패. 상점과 계정 조회, 토큰 교환이 함께 쓴다.
+
+    user_message: 사용자에게 그대로 보여줄 안내문. 비어 있으면 기술 오류.
+    """
+
+    def __init__(self, msg: str = "", *, user_message: str = ""):
+        super().__init__(msg or user_message)
+        self.user_message = user_message
 
 
 @dataclass
@@ -477,7 +484,7 @@ def _resolve_target(ctx, puuid, shard, riot_name):
         target = _call(profile.resolve_alias, ctx.tokens.access_token,
                        name.strip(), tag.strip())
         if not target:
-            raise StoreError("계정을 찾지 못했어요. `이름#태그` 형식을 확인해주세요.")
+            raise StoreError(user_message="계정을 찾지 못했어요. `이름#태그` 형식을 확인해주세요.")
         return target, "", target == ctx.puuid
     if puuid:
         return puuid, shard, puuid == ctx.puuid
@@ -517,7 +524,7 @@ def _probe_mmr(ts, ctx, target, shard_hint):
         return fallback  # 모든 shard가 비었으면 첫 200 응답으로 랭크 없음 표시
     if last_err is not None:
         raise StoreError(str(last_err)) from last_err
-    raise StoreError("전적을 찾지 못했어요.")
+    raise StoreError(user_message="전적을 찾지 못했어요.")
 
 
 def _collect_matches(ts, ctx, target, shard) -> list:

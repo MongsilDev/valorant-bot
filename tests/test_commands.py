@@ -279,6 +279,17 @@ def test_rank_mention_heals_bad_stored_shard(monkeypatch):
     assert db.saved == [(8, "P8", "남#KR1", "ap")]
 
 
+def test_rank_technical_error_hides_details(monkeypatch):
+    async def _profile(cookies, **kw):
+        raise cmds.session.StoreError("https://pd.jp1.a.pvp.net/secret-url")
+
+    monkeypatch.setattr(cmds.session, "fetch_profile", _profile)
+    it = _RankInteraction()
+    asyncio.run(_rank_cmd(_RankDB())(it))
+    text = str(it.followup.sent[0]["view"].to_components())
+    assert "pvp.net" not in text and "다시 시도해주세요" in text
+
+
 def test_rank_expired_session(monkeypatch):
     async def _profile(cookies, **kw):
         raise cmds.session.SessionExpired("만료")
