@@ -263,37 +263,53 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
 
 async def _do_login(interaction: discord.Interaction, db):
     await interaction.response.defer()
-    sess, info = await session.start_login()
-    deadline = int(time.time()) + 180
-    qr_file = discord.File(io.BytesIO(info["qr_png"]), filename="qr.png")
-    await interaction.edit_original_response(
-        view=views.build_login_view(deadline), attachments=[qr_file])
-
-    # 상대 타임스탬프가 클라이언트에서 카운트다운되므로 폴링 중 메시지 편집 불필요.
-    token = None
-    while time.time() < deadline:
-        await asyncio.sleep(2)
-        try:
-            token = await session.poll_login(sess, info["sdk_sid"])
-        except RuntimeError:
-            break  # QR 세션 만료/무효 = 진짜 종료
-        except Exception as e:
-            log.debug("폴링 일시 오류(재시도): %s", e)
-            continue  # 만료로 오인 금지
-        if token:
-            break
-
-    if not token:
-        log.info("QR 로그인 만료: user=%s", interaction.user.id)
+    sess = None
+    try:
+        sess, info = await session.start_login()
+        deadline = int(time.time()) + 180
+        qr_file = discord.File(io.BytesIO(info["qr_png"]), filename="qr.png")
         await interaction.edit_original_response(
-            view=views.build_text_view("❌ 만료됐어요. `/계정`에서 다시 시도해주세요."), attachments=[])
-        return
+            view=views.build_login_view(deadline), attachments=[qr_file])
 
-    cookies, ident = await session.exchange(token)
-    await db.save_cookies(interaction.user.id, cookies)
-    if ident:
-        await db.save_identity(interaction.user.id, ident["puuid"],
-                               ident["riot_id"], ident["shard"])
-    log.info("QR 로그인 완료: user=%s", interaction.user.id)
-    await interaction.edit_original_response(
-        view=views.build_text_view("✅ 로그인 완료! `/상점`이나 `/랭크`를 써보세요."), attachments=[])
+        # 상대 타임스탬프가 클라이언트에서 카운트다운되므로 폴링 중 메시지 편집 불필요.
+        token = None
+        while time.time() < deadline:
+            await asyncio.sleep(2)
+            try:
+                token = await session.poll_login(sess, info["sdk_sid"])
+            except RuntimeError:
+                break  # QR 세션 만료/무효 = 진짜 종료
+            except Exception as e:
+                log.debug("폴링 일시 오류(재시도): %s", e)
+                continue  # 만료로 오인 금지
+            if token:
+                break
+
+        if not token:
+            log.info("QR 로그인 만료: user=%s", interaction.user.id)
+            await interaction.edit_original_response(
+                view=views.build_text_view("❌ QR 승인 시간이 지났습니다. `/계정`에서 다시 시도해주세요."),
+                attachments=[])
+            return
+
+        cookies, ident = await session.exchange(token)
+        await db.save_cookies(interaction.user.id, cookies)
+        if ident:
+            await db.save_identity(interaction.user.id, ident["puuid"],
+                                   ident["riot_id"], ident["shard"])
+        log.info("QR 로그인 완료: user=%s", interaction.user.id)
+        await interaction.edit_original_response(
+            view=views.build_text_view("✅ 로그인했습니다. 이제 `/상점`과 `/랭크`를 쓸 수 있습니다."),
+            attachments=[])
+    except Exception:
+        log.exception("QR 로그인 실패: user=%s", interaction.user.id)
+        try:
+            await interaction.edit_original_response(
+                view=views.build_text_view(
+                    "❌ 로그인하지 못했습니다. 잠시 후 `/계정`에서 다시 시도해주세요."),
+                attachments=[])
+        except Exception:
+            pass
+    finally:
+        if sess is not None:
+            sess.close()

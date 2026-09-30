@@ -299,3 +299,53 @@ def test_rank_expired_session(monkeypatch):
     asyncio.run(_rank_cmd(_RankDB())(it))
     assert it.deleted  # 공개 defer 흔적 제거
     assert it.followup.sent[0]["ephemeral"] is True
+
+
+class _LoginInteraction:
+    def __init__(self):
+        self.response = _RankResponse()
+        self.user = _Member(7)
+        self.edits = []
+
+    async def edit_original_response(self, **kw):
+        self.edits.append(kw)
+
+
+def test_login_failure_shows_message(monkeypatch):
+    async def _boom():
+        raise RuntimeError("QR 세션 생성 실패")
+
+    monkeypatch.setattr(cmds.session, "start_login", _boom)
+    it = _LoginInteraction()
+    asyncio.run(cmds._do_login(it, _RankDB()))
+    text = str(it.edits[-1]["view"].to_components())
+    assert "로그인하지 못했습니다" in text and "QR 세션" not in text
+
+
+def test_login_exchange_failure_closes_session(monkeypatch):
+    closed = []
+
+    class _Sess:
+        def close(self):
+            closed.append(True)
+
+    async def _start():
+        return _Sess(), {"qr_png": b"png", "sdk_sid": "s"}
+
+    async def _poll(sess, sid):
+        return "TOKEN"
+
+    async def _exchange(token):
+        raise cmds.session.StoreError("ssid 획득 실패")
+
+    async def _sleep(_):
+        pass
+
+    monkeypatch.setattr(cmds.session, "start_login", _start)
+    monkeypatch.setattr(cmds.session, "poll_login", _poll)
+    monkeypatch.setattr(cmds.session, "exchange", _exchange)
+    monkeypatch.setattr(cmds.asyncio, "sleep", _sleep)
+    it = _LoginInteraction()
+    asyncio.run(cmds._do_login(it, _RankDB()))
+    assert closed == [True]
+    assert "로그인하지 못했습니다" in str(it.edits[-1]["view"].to_components())

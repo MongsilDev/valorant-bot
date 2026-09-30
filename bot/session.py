@@ -698,8 +698,12 @@ async def fetch_maps() -> list:
 
 def _start_login_sync():
     s = new_session()
-    info = riot_auth.create_qr_login(s)
-    info["qr_png"] = render_qr_png(info["qr_url"])
+    try:
+        info = riot_auth.create_qr_login(s)
+        info["qr_png"] = render_qr_png(info["qr_url"])
+    except Exception:
+        s.close()
+        raise
     return s, info
 
 
