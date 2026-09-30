@@ -11,7 +11,7 @@ KC_GOLD = 0xE6C34C
 # 시작 시 client가 VP/KC 애플리케이션 이모지 마크업(`<:vp:id>`)을 채운다. 없으면 텍스트 폴백.
 VP_EMOJI = ""
 KC_EMOJI = ""
-# 티어명 → 앱 이모지 마크업. 역시 client가 채우고, 빈 값이면 "(티어명)" 텍스트 폴백.
+# 티어명별 앱 이모지 마크업. 역시 client가 채우고, 빈 값이면 티어명 텍스트 폴백.
 TIER_EMOJIS: dict = {}
 
 
@@ -110,6 +110,31 @@ _SECTIONS = [
 ]
 
 
+class ExpiringLayout(ui.LayoutView):
+    """본인에게만 보이는 LayoutView의 만료 처리. 만료되면 버튼과 선택을 비활성화.
+
+    ephemeral 메시지는 봇 토큰으로 편집할 수 없어 anchor로 편집. 응답으로 보냈으면
+    interaction, followup으로 보냈으면 WebhookMessage.
+    """
+
+    TIMEOUT = 600
+
+    def __init__(self, timeout: float | None = None):
+        super().__init__(timeout=timeout or self.TIMEOUT)
+        self.anchor = None
+
+    async def on_timeout(self):
+        for item in self.walk_children():
+            if hasattr(item, "disabled"):
+                item.disabled = True
+        if self.anchor is not None:
+            edit = getattr(self.anchor, "edit_original_response", None) or self.anchor.edit
+            try:
+                await edit(view=self)
+            except Exception:
+                pass
+
+
 class _ExpiringView(discord.ui.View):
     """만료 시 버튼을 비활성화하는 공통 베이스. message는 전송 후 호출부가 채운다."""
 
@@ -183,7 +208,8 @@ class StoreView(_ExpiringView):
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message(
-                "이 상점은 명령을 실행한 사람만 전환할 수 있어요. `/상점`으로 직접 열어보세요.",
+                view=build_text_view(
+                    "이 상점은 명령을 실행한 유저만 전환할 수 있습니다. `/상점`으로 직접 열어주세요."),
                 ephemeral=True)
             return False
         return True
@@ -400,7 +426,7 @@ class TeamDraftView(_RouletteView):
         for i in sorted(ids, key=lambda x: -self.weights[x]):
             tier = self.meta[i][1]
             emoji = TIER_EMOJIS.get(tier, "")
-            lines.append(f"{emoji} <@{i}>" if emoji else f"<@{i}> ({tier})")
+            lines.append(f"{emoji or tier} <@{i}>")
         return "\n".join(lines)
 
     def _spin_embed(self, side_a: list, side_b: list) -> discord.Embed:
@@ -440,7 +466,10 @@ class TeamDraftView(_RouletteView):
         dfn = discord.utils.get(self.guild.voice_channels, name=teams.VC_DEFENSE)
         if not atk or not dfn:
             await interaction.followup.send(
-                "이동할 통화방(내전 공격팀/수비팀)을 찾지 못했어요.", ephemeral=True)
+                view=build_text_view(
+                    f"`{teams.VC_ATTACK}`, `{teams.VC_DEFENSE}` 음성채널을 찾지 못했습니다."
+                    " 이 이름으로 음성채널을 만든 뒤 다시 눌러주세요."),
+                ephemeral=True)
             return
         failed, jobs = [], []
         for ids, ch in ((self.attack, atk), (self.defense, dfn)):
@@ -456,59 +485,71 @@ class TeamDraftView(_RouletteView):
                    if isinstance(r, Exception)]
         if failed:
             await interaction.followup.send(
-                "이동하지 못했어요(음성방을 나갔거나 권한 문제): " + ", ".join(failed),
+                view=build_text_view(
+                    "이동하지 못한 유저가 있습니다: " + ", ".join(failed)
+                    + "\n음성채널을 나갔는지, 봇에게 멤버 이동 권한이 있는지 확인해주세요."),
                 ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none())  # 표시이름의 멘션 주입 차단
         else:
-            await interaction.followup.send("공격팀과 수비팀 통화방으로 이동했어요.", ephemeral=True)
+            await interaction.followup.send(
+                view=build_text_view("공격팀과 수비팀 통화방으로 이동했습니다."), ephemeral=True)
 
 
-class TeamPickView(discord.ui.View):
+class TeamPickView(ExpiringLayout):
     """음성채널 인원이 10명을 넘을 때, 제외할 사람을 골라 10명으로 맞추는 뷰(ephemeral)."""
 
     def __init__(self, members: list):
-        super().__init__(timeout=_ExpiringView.TIMEOUT)
+        super().__init__()
         members = members[:SELECT_MAX]  # 제외 UI가 다룰 수 있는 범위로 한정(상류 가드와 일치)
         self.members = {m.id: m for m in members}
         self.excluded = set()
         opts = [discord.SelectOption(label=m.display_name[:100], value=str(m.id))
                 for m in members]
-        self.sel = discord.ui.Select(
-            placeholder="제외할 사람 선택(여러 명 가능)",
-            min_values=0, max_values=len(opts), options=opts)
+        self.sel = ui.Select(placeholder="제외할 유저 선택",
+                             min_values=0, max_values=len(opts), options=opts)
         self.sel.callback = self._on_select
-        self.add_item(self.sel)
+        start = ui.Button(label="배정 시작", emoji="⚔️", style=discord.ButtonStyle.primary)
+        start.callback = self._on_start
+        self.body = ui.TextDisplay(self._body_text())
+        self.add_item(ui.Container(
+            self.body, ui.ActionRow(self.sel), ui.ActionRow(start),
+            accent_colour=VALORANT_RED))
+
+    def _body_text(self) -> str:
+        remain = len(self.members) - len(self.excluded)
+        return (f"## ⚔️ 인원 정리\n음성채널 {len(self.members)}명, 제외 {len(self.excluded)}명,"
+                f" 대상 {remain} / {teams.ROSTER}명")
 
     async def _on_select(self, interaction: discord.Interaction):
         self.excluded = {int(v) for v in self.sel.values}
-        remain = len(self.members) - len(self.excluded)
-        state = "준비됨" if remain == teams.ROSTER else f"{teams.ROSTER}명 필요"
-        await interaction.response.edit_message(
-            content=f"제외 {len(self.excluded)}명, 대상 {remain}명 ({state})")
+        self.body.content = self._body_text()
+        await interaction.response.edit_message(view=self)
 
-    @discord.ui.button(label="배정 시작", emoji="⚔️", style=discord.ButtonStyle.primary)
-    async def start(self, interaction: discord.Interaction, button: discord.ui.Button):
+    async def _on_start(self, interaction: discord.Interaction):
         pool = [m for mid, m in self.members.items() if mid not in self.excluded]
         if len(pool) != teams.ROSTER:
             await interaction.response.send_message(
-                f"딱 {teams.ROSTER}명이어야 해요. 지금 {len(pool)}명이에요. 제외 인원을 조정해주세요.",
+                view=build_text_view(
+                    f"대상을 {teams.ROSTER}명으로 맞춰주세요. 지금 {len(pool)}명입니다."),
                 ephemeral=True)
             return
         players, meta, missing = resolve_roster(pool)
         if missing:
             await interaction.response.send_message(
-                missing_tier_message(missing), ephemeral=True,
+                view=build_text_view(missing_tier_message(missing)), ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none())
             return
         # 버튼 콜백 예외는 명령의 @tree.error가 못 잡으므로 직접 알린다.
         try:
             message = await interaction.channel.send(embed=team_spin_embed())
-            await interaction.response.edit_message(content="✅ 팀 배정을 시작했어요.", view=None)
+            await interaction.response.edit_message(
+                view=build_text_view("✅ 팀 배정을 시작했습니다."))
+            self.stop()  # stop 뒤에는 on_timeout 미발화
             await launch_draft(message, players, meta, interaction.guild)
         except Exception:
-            notice = "배정을 시작하지 못했어요. 잠시 후 다시 시도해주세요."
+            notice = build_text_view("배정을 시작하지 못했습니다. 잠시 후 다시 시도해주세요.")
             if interaction.response.is_done():
-                await interaction.followup.send(notice, ephemeral=True)
+                await interaction.followup.send(view=notice, ephemeral=True)
             else:
-                await interaction.response.send_message(notice, ephemeral=True)
+                await interaction.response.send_message(view=notice, ephemeral=True)
             raise

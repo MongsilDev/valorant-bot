@@ -65,7 +65,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.StoreError as e:
             _log_store_error("상점 조회", e)
             await interaction.delete_original_response()
-            msg = e.user_message or "상점을 불러오지 못했어요. 잠시 후 다시 시도해주세요."
+            msg = e.user_message or "상점을 불러오지 못했습니다. 잠시 후 다시 시도해주세요."
             await interaction.followup.send(view=views.build_text_view(msg), ephemeral=True)
             return
         await db.refresh_cookies(uid, result.cookies, ref)
@@ -125,7 +125,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.StoreError as e:
             _log_store_error("랭크 조회", e)
             await interaction.delete_original_response()
-            msg = e.user_message or "프로필을 불러오지 못했어요. 잠시 후 다시 시도해주세요."
+            msg = e.user_message or "프로필을 불러오지 못했습니다. 잠시 후 다시 시도해주세요."
             await interaction.followup.send(
                 view=views.build_text_view(msg), ephemeral=True)
             return
@@ -171,12 +171,13 @@ def setup_commands(tree: app_commands.CommandTree, db):
             if len(members) > views.SELECT_MAX:
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        f"음성채널 인원이 너무 많아요({views.SELECT_MAX}명 초과)."
+                        f"음성채널 인원이 {views.SELECT_MAX}명을 넘으면 팀을 짤 수 없습니다."
                         " 인원을 줄이고 다시 시도해주세요."),
                     ephemeral=True)
                 return
-            await interaction.response.send_message(
-                view=views.TeamPickView(members), ephemeral=True)
+            pick = views.TeamPickView(members)
+            await interaction.response.send_message(view=pick, ephemeral=True)
+            pick.anchor = interaction
             return
         players, meta, missing = views.resolve_roster(members)
         if missing:
@@ -192,7 +193,9 @@ def setup_commands(tree: app_commands.CommandTree, db):
 async def _send_account(interaction: discord.Interaction, db):
     uid = interaction.user.id
     if not await db.exists(uid):
-        await interaction.response.send_message(view=_account_logged_out_view(db), ephemeral=True)
+        view = _account_logged_out_view(db)
+        await interaction.response.send_message(view=view, ephemeral=True)
+        view.anchor = interaction
         return
     # 연동 계정 요약(Riot ID, 서버, 프로필)은 재인증이 필요해 defer 후 조회.
     await interaction.response.defer(ephemeral=True)
@@ -200,19 +203,19 @@ async def _send_account(interaction: discord.Interaction, db):
     try:
         info = await session.fetch_account(cookies)
     except session.SessionExpired:
-        await interaction.followup.send(view=_account_logged_out_view(db, expired=True),
-                                        ephemeral=True)
+        view = _account_logged_out_view(db, expired=True)
+        view.anchor = await interaction.followup.send(view=view, ephemeral=True)
         return
     except session.StoreError as e:
         _log_store_error("계정 조회", e)
         info = session.AccountInfo()  # 일시 오류면 요약 없이 기본 연동 화면
     await db.refresh_cookies(uid, info.cookies, ref)
     view = _account_logged_in_view(db, await db.updated_at(uid), info)
-    await interaction.followup.send(view=view, ephemeral=True)
+    view.anchor = await interaction.followup.send(view=view, ephemeral=True)
 
 
-def _account_view(body, btn: discord.ui.Button) -> discord.ui.LayoutView:
-    view = discord.ui.LayoutView(timeout=180)
+def _account_view(body, btn: discord.ui.Button) -> views.ExpiringLayout:
+    view = views.ExpiringLayout(timeout=180)
     view.add_item(discord.ui.Container(
         body,
         discord.ui.ActionRow(btn),
@@ -225,20 +228,23 @@ def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView
     btn = discord.ui.Button(label="로그인", emoji="🔑", style=discord.ButtonStyle.primary)
 
     async def on_login(interaction: discord.Interaction):
+        view.stop()  # stop 뒤에는 on_timeout 미발화
         await _do_login(interaction, db)
 
     btn.callback = on_login
     status = ("상태: **세션 만료**\n다시 로그인해주세요." if expired
-              else "상태: **미연동**\n\n로그인하면 `/상점`과 `/랭크`를 쓸 수 있어요.")
-    return _account_view(discord.ui.TextDisplay(
-        f"## 👤 계정\n{status}\n"
-        "⚠️ 비공식 툴이에요. 본인 계정만 자기 책임하에 사용해주세요."), btn)
+              else "상태: **미연동**\n로그인하면 `/상점`과 `/랭크`를 쓸 수 있습니다.")
+    view = _account_view(discord.ui.TextDisplay(
+        f"## 👤 계정\n{status}\n\n"
+        "⚠️ 비공식 툴입니다. 본인 계정만 자기 책임하에 사용해주세요."), btn)
+    return view
 
 
 def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
     btn = discord.ui.Button(label="로그아웃", emoji="🚪", style=discord.ButtonStyle.danger)
 
     async def on_logout(interaction: discord.Interaction):
+        view.stop()
         cookies, _ = await db.load_cookies(interaction.user.id)
         await db.delete(interaction.user.id)
         await interaction.response.edit_message(
@@ -258,7 +264,8 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
     if info.card_icon:
         # 프로필 카드는 정사각이라 Section Thumbnail 크롭 무해.
         body = discord.ui.Section(body, accessory=discord.ui.Thumbnail(media=info.card_icon))
-    return _account_view(body, btn)
+    view = _account_view(body, btn)
+    return view
 
 
 async def _do_login(interaction: discord.Interaction, db):

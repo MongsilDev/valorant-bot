@@ -207,8 +207,8 @@ def test_team_result_embed_lists_both_teams_with_tier():
     e = v._result_embed()
     assert [f.name for f in e.fields] == ["🔴 공격팀", "🔵 수비팀"]
     # embed 안 멘션은 알림 없이 @닉네임으로만 렌더된다.
-    assert "<@0> (골드)" in e.fields[0].value
-    assert "<@5> (골드)" in e.fields[1].value
+    assert "골드 <@0>" in e.fields[0].value
+    assert "골드 <@5>" in e.fields[1].value
     # 티어합 같은 밸런스 숫자는 화면에 넣지 않는다.
     assert "25" not in e.fields[0].value
 
@@ -222,9 +222,9 @@ def test_team_result_sorted_by_tier_desc():
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
     assert e.fields[0].value.splitlines() == [
-        "<@1> (레디언트)", "<@3> (다이아몬드)", "<@2> (골드)", "<@4> (브론즈)", "<@0> (아이언)"]
+        "레디언트 <@1>", "다이아몬드 <@3>", "골드 <@2>", "브론즈 <@4>", "아이언 <@0>"]
     assert e.fields[1].value.splitlines() == [
-        "<@6> (레디언트)", "<@8> (다이아몬드)", "<@7> (골드)", "<@9> (브론즈)", "<@5> (아이언)"]
+        "레디언트 <@6>", "다이아몬드 <@8>", "골드 <@7>", "브론즈 <@9>", "아이언 <@5>"]
 
 
 def test_team_result_uses_tier_emoji(monkeypatch):
@@ -235,7 +235,7 @@ def test_team_result_uses_tier_emoji(monkeypatch):
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
     assert "<:tier_gold:1> <@0>" in e.fields[0].value
-    assert "(골드)" not in e.fields[0].value
+    assert "골드 <@" not in e.fields[0].value
 
 
 def _full_profile():
@@ -297,3 +297,60 @@ def test_profile_embed_other_player_no_self_only_info():
     assert e.description == "6승 11패 (35%)"
     assert e.image.url is None
     assert e.footer.text == "V26 액트 IV"
+
+
+class _M:
+    def __init__(self, i, tier="골드"):
+        self.id = i
+        self.display_name = f"P{i}"
+        self.roles = [type("R", (), {"name": tier})()]
+
+
+class _Resp:
+    def __init__(self):
+        self.edited, self.sent = [], []
+
+    async def edit_message(self, **kw):
+        self.edited.append(kw)
+
+    async def send_message(self, **kw):
+        self.sent.append(kw)
+
+    def is_done(self):
+        return bool(self.edited or self.sent)
+
+
+def test_team_pick_view_has_body_and_updates_count():
+    import asyncio
+    v = views.TeamPickView([_M(i) for i in range(12)])
+    assert isinstance(v, discord.ui.LayoutView)
+    assert "음성채널 12명" in str(v.to_components())
+    v.sel._values = ["0", "1"]
+    v.sel._selected_values = ["0", "1"]
+    it = type("I", (), {"response": _Resp()})()
+    asyncio.run(v._on_select(it))
+    assert "제외 2명, 대상 10 / 10명" in v.body.content
+    assert it.response.edited[0]["view"] is v
+
+
+def test_team_pick_start_rejects_wrong_count_with_text_view():
+    import asyncio
+    v = views.TeamPickView([_M(i) for i in range(12)])
+    it = type("I", (), {"response": _Resp()})()
+    asyncio.run(v._on_start(it))
+    sent = it.response.sent[0]
+    assert isinstance(sent["view"], discord.ui.LayoutView) and sent["ephemeral"]
+
+
+def test_expiring_layout_disables_items_on_timeout():
+    import asyncio
+    v = views.TeamPickView([_M(i) for i in range(12)])
+    edits = []
+
+    class _Anchor:
+        async def edit_original_response(self, **kw):
+            edits.append(kw)
+
+    v.anchor = _Anchor()
+    asyncio.run(v.on_timeout())
+    assert v.sel.disabled and edits and edits[0]["view"] is v
