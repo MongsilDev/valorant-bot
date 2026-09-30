@@ -104,6 +104,8 @@ def test_identity_roundtrip(tmp_path):
         assert await db.identity(2) is None  # 미연동
         await db.save_identity(1, "", "x", "x")  # puuid 없는 저장은 무시
         assert await db.identity(1) == ("puuid-1", "몽실#KR1", "kr")
+        await db.save_cookies(1, _CK)  # 재로그인은 다른 계정일 수 있어 identity 초기화
+        assert await db.identity(1) is None
 
     asyncio.run(go())
 

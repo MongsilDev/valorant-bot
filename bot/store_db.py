@@ -38,13 +38,15 @@ class StoreDB:
         return self._fernet.encrypt(json.dumps(cookies).encode())
 
     async def save_cookies(self, uid: int, cookies: list):
+        """새 로그인 저장. 다른 계정일 수 있어 identity 초기화."""
         enc = self._enc(cookies)
         ts = time.strftime("%Y-%m-%d")
         async with aiosqlite.connect(self._path) as db:
             await db.execute(
                 "INSERT INTO accounts(discord_user_id, ssid_enc, updated_at) "
                 "VALUES(?,?,?) ON CONFLICT(discord_user_id) DO UPDATE SET "
-                "ssid_enc=excluded.ssid_enc, updated_at=excluded.updated_at",
+                "ssid_enc=excluded.ssid_enc, updated_at=excluded.updated_at, "
+                "puuid=NULL, riot_id=NULL, shard=NULL",
                 (uid, enc, ts))
             await db.commit()
 

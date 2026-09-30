@@ -93,8 +93,13 @@ def run():
     db = StoreDB("data/accounts.db", key)
     setup_commands(tree, db)
 
+    ready = {"done": False}
+
     @client.event
     async def on_ready():
+        # on_ready는 재연결 때마다 재발화. 준비는 성공할 때까지 한 번만
+        if ready["done"]:
+            return
         await db.init()
         tier_urls = {}
         try:
@@ -104,7 +109,7 @@ def run():
         icons = dict(_CURRENCY_ICONS)
         icons |= {name: tier_urls.get(name, "") for name in _TIER_EMOJI_NAMES.values()}
         emojis = await _load_app_emojis(client, icons)
-        # 재연결 re-ready에서 일시 오류가 나도 이미 확보한 마크업은 빈 값으로 안 덮는다.
+        # 앞선 시도에서 확보한 마크업은 일시 오류로 비우지 않음
         views.VP_EMOJI = emojis["vp"] or views.VP_EMOJI
         views.KC_EMOJI = emojis["kc"] or views.KC_EMOJI
         views.TIER_EMOJIS = {
@@ -116,6 +121,7 @@ def run():
             await tree.sync(guild=g)
         else:
             await tree.sync()
+        ready["done"] = True
         log.info("로그인: %s (명령 동기화 완료)", client.user)
 
     client.run(token, log_handler=None)

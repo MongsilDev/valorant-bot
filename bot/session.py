@@ -183,6 +183,7 @@ def _card_icon(s, t: TokenSet, puuid: str, shard: str, ver: str) -> str:
 
 
 _MAX_BUNDLE_ITEMS = 8  # views 번들 카드 표시 상한과 일치: 초과분은 렌더 안 되므로 해석 생략
+_MAX_ACCESSORIES = 9   # 헤더 1 + 장식 9 = embed 10 한도
 _POOL_WORKERS = 10     # 지갑/프로필 + 아이템 해석 fan-out 동시 실행 상한
 
 # 짧은 재사용 창 안의 연속 조회는 재인증 왕복을 생략한다.
@@ -192,6 +193,17 @@ _TOKEN_TTL = 600
 _SHARDS = ("kr", "ap", "na", "eu")
 _TOKEN_CACHE = {}  # ssid 값 → (_AuthCtx, 저장 시각)
 _TOKEN_LOCK = threading.Lock()
+_CACHE_MAX = 256
+
+
+def _put_bounded(cache: dict, key, value, ttl: float) -> None:
+    """만료 항목을 치우고 상한을 넘으면 오래된 것부터 버린 뒤 저장. 락은 호출부가 보유."""
+    now = time.time()
+    for k in [k for k, (_, t) in cache.items() if now - t >= ttl]:
+        del cache[k]
+    while len(cache) >= _CACHE_MAX:
+        del cache[min(cache, key=lambda k: cache[k][1])]
+    cache[key] = (value, now)
 
 
 @dataclass
@@ -255,7 +267,7 @@ def _cache_auth(ctx: _AuthCtx, request_cookies) -> None:
     entry = _AuthCtx(tokens=ctx.tokens, puuid=ctx.puuid, shard=ctx.shard,
                      ver=ctx.ver, riot_id=ctx.riot_id, cookies=[])
     with _TOKEN_LOCK:
-        _TOKEN_CACHE[key] = (entry, time.time())
+        _put_bounded(_TOKEN_CACHE, key, entry, _TOKEN_TTL)
 
 
 def _drop_auth(cookies) -> None:
@@ -369,7 +381,7 @@ def _bundle_section(ex, ts, raw):
 
 def _accessory_section(ex, ts, raw):
     acc_items, rem = store.parse_accessory(raw)
-    futures = [ex.submit(ts.call, _accessory_item, x) for x in acc_items]
+    futures = [ex.submit(ts.call, _accessory_item, x) for x in acc_items[:_MAX_ACCESSORIES]]
     return [f.result() for f in futures], rem
 
 
@@ -466,7 +478,7 @@ _RESULT_DOTS = 10            # 승패 도트 표시 판수
 
 def _cache_profile(r: ProfileResult) -> None:
     with _PROFILE_LOCK:
-        _PROFILE_CACHE[r.puuid] = (dataclasses.replace(r, cookies=[]), time.time())
+        _put_bounded(_PROFILE_CACHE, r.puuid, dataclasses.replace(r, cookies=[]), _PROFILE_TTL)
 
 
 def _cached_profile(puuid: str):

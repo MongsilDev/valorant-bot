@@ -644,3 +644,13 @@ def test_loadout_404_cross_checks_other_shards():
         session.store = orig
     assert calls[0] == "ap" and len(calls) == 2
 
+
+def test_bounded_cache_prunes_expired_and_caps(monkeypatch):
+    cache = {"old": ("x", 0.0)}
+    monkeypatch.setattr(session.time, "time", lambda: 1000.0)
+    session._put_bounded(cache, "new", "y", ttl=100)
+    assert "old" not in cache and cache["new"] == ("y", 1000.0)
+    monkeypatch.setattr(session, "_CACHE_MAX", 3)
+    for i in range(5):
+        session._put_bounded(cache, i, i, ttl=100)
+    assert len(cache) == 3
