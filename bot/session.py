@@ -496,7 +496,7 @@ def _resolve_target(ctx, puuid, shard, riot_name):
         target = _call(profile.resolve_alias, ctx.tokens.access_token,
                        name.strip(), tag.strip())
         if not target:
-            raise StoreError(user_message="계정을 찾지 못했어요. `이름#태그` 형식을 확인해주세요.")
+            raise StoreError(user_message="계정을 찾지 못했습니다. `이름#태그` 형식을 확인해주세요.")
         return target, "", target == ctx.puuid
     if puuid:
         return puuid, shard, puuid == ctx.puuid
@@ -536,7 +536,7 @@ def _probe_mmr(ts, ctx, target, shard_hint):
         return fallback  # 모든 shard가 비었으면 첫 200 응답으로 랭크 없음 표시
     if last_err is not None:
         raise StoreError(str(last_err)) from last_err
-    raise StoreError(user_message="전적을 찾지 못했어요.")
+    raise StoreError(user_message="전적을 찾지 못했습니다.")
 
 
 def _collect_matches(ts, ctx, target, shard) -> list:

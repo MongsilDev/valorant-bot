@@ -32,7 +32,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         # defer 후 죽으면 사용자에게 '응답 없음'으로 남는다.
         log.error("명령 오류(%s): %s", interaction.command and interaction.command.name, error,
                   exc_info=error)
-        msg = views.build_text_view("오류가 발생했어요. 잠시 후 다시 시도해주세요.")
+        msg = views.build_text_view("오류가 발생했습니다. 잠시 후 다시 시도해주세요.")
         try:
             if interaction.response.is_done():
                 await interaction.followup.send(view=msg, ephemeral=True)
@@ -59,7 +59,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.SessionExpired:
             await interaction.delete_original_response()
             await interaction.followup.send(
-                view=views.build_text_view("세션이 만료됐어요. `/계정`에서 다시 로그인해주세요."),
+                view=views.build_text_view("세션이 만료됐습니다. `/계정`에서 다시 로그인해주세요."),
                 ephemeral=True)
             return
         except session.StoreError as e:
@@ -93,14 +93,14 @@ def setup_commands(tree: app_commands.CommandTree, db):
             if not await db.exists(대상.id):
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        "`/계정`에서 로그인한 유저만 조회할 수 있어요."),
+                        "`/계정`에서 로그인한 유저만 조회할 수 있습니다."),
                     ephemeral=True)
                 return
             ident = await db.identity(대상.id)
             if not ident:
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        "`/상점`이나 `/랭크`를 한 번 쓴 유저만 조회할 수 있어요."),
+                        "`/상점`이나 `/랭크`를 한 번 쓴 유저만 조회할 수 있습니다."),
                     ephemeral=True)
                 return
             kwargs = {"puuid": ident[0], "shard": ident[2]}
@@ -108,7 +108,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             if "#" not in 닉네임.strip().strip("#"):
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        "계정을 찾지 못했어요. `이름#태그` 형식을 확인해주세요."),
+                        "계정을 찾지 못했습니다. `이름#태그` 형식을 확인해주세요."),
                     ephemeral=True)
                 return
             kwargs = {"riot_name": 닉네임.strip()}
@@ -119,7 +119,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.SessionExpired:
             await interaction.delete_original_response()
             await interaction.followup.send(
-                view=views.build_text_view("세션이 만료됐어요. `/계정`에서 다시 로그인해주세요."),
+                view=views.build_text_view("세션이 만료됐습니다. `/계정`에서 다시 로그인해주세요."),
                 ephemeral=True)
             return
         except session.StoreError as e:
@@ -143,7 +143,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         maps = await session.fetch_maps()
         if not maps:
             await interaction.followup.send(
-                view=views.build_text_view("맵 목록을 불러오지 못했어요. 잠시 후 다시 시도해주세요."))
+                view=views.build_text_view("맵 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요."))
             return
         view = views.MapRouletteView(maps)
         view.message = await interaction.followup.send(embed=views.map_spin_embed())
@@ -164,7 +164,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         if len(members) < teams.ROSTER:
             await interaction.response.send_message(
                 view=views.build_text_view(
-                    f"5대5 내전은 {teams.ROSTER}명이 필요해요. 지금 {len(members)}명이에요."),
+                    f"5대5 내전은 {teams.ROSTER}명이 필요합니다. 지금 {len(members)}명입니다."),
                 ephemeral=True)
             return
         if len(members) > teams.ROSTER:
@@ -248,7 +248,7 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
         cookies, _ = await db.load_cookies(interaction.user.id)
         await db.delete(interaction.user.id)
         await interaction.response.edit_message(
-            view=views.build_text_view("로그아웃됐어요. `/계정`으로 다시 로그인할 수 있어요."))
+            view=views.build_text_view("로그아웃했습니다. `/계정`으로 다시 로그인할 수 있습니다."))
         if cookies:
             # 응답을 먼저 보낸 뒤 호출한다. Riot 왕복이 3초 인터랙션 응답 한도를 넘길 수 있다.
             await session.riot_logout(cookies)

@@ -396,7 +396,7 @@ def resolve_roster(members: list):
 
 
 def missing_tier_message(missing: list) -> str:
-    return ("티어 역할이 없어서 배정할 수 없어요: " + ", ".join(missing)
+    return ("티어 역할이 없어 배정할 수 없습니다: " + ", ".join(missing)
             + "\n티어 역할을 받고 다시 시도해주세요.")
 
 

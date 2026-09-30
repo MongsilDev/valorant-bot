@@ -216,14 +216,14 @@ def test_rank_both_options_rejected(monkeypatch):
 def test_rank_mention_not_linked():
     it = _RankInteraction()
     asyncio.run(_rank_cmd(_RankDB(linked=(7,)))(it, 대상=_Member(8)))
-    assert "`/계정`에서 로그인한 유저만 조회할 수 있어요" in it.response.sent[0][0]
+    assert "`/계정`에서 로그인한 유저만 조회할 수 있습니다" in it.response.sent[0][0]
 
 
 def test_rank_mention_before_backfill():
     it = _RankInteraction()
     db = _RankDB(linked=(7, 8))  # 연동은 됐지만 identity 백필 전
     asyncio.run(_rank_cmd(db)(it, 대상=_Member(8)))
-    assert "한 번 쓴 유저만 조회할 수 있어요" in it.response.sent[0][0]
+    assert "한 번 쓴 유저만 조회할 수 있습니다" in it.response.sent[0][0]
 
 
 def test_rank_nickname_format():
