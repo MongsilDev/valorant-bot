@@ -132,8 +132,11 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 view=views.build_text_view(msg), ephemeral=True)
             return
         await db.refresh_cookies(uid, result.cookies, ref)
-        if not kwargs:  # 본인 조회 → identity 백필
+        if not kwargs:  # 본인 조회는 identity 백필
             await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
+        elif 대상 and result.shard and result.shard != ident[2]:
+            # 저장된 shard가 틀렸으면 교차 확인으로 찾은 값으로 교정
+            await db.save_identity(대상.id, ident[0], ident[1], result.shard)
         await interaction.followup.send(embeds=views.profile_embeds(result))
 
     @tree.command(name="맵추첨", description="발로란트 맵 랜덤 추첨")

@@ -266,6 +266,19 @@ def test_rank_mention_passes_identity(monkeypatch):
     assert db.saved == []  # 타인 조회는 백필 안 함
 
 
+def test_rank_mention_heals_bad_stored_shard(monkeypatch):
+    from src.profile import ProfileResult
+
+    async def _profile(cookies, **kw):
+        return ProfileResult(riot_id="남#KR1", puuid="P8", shard="ap")
+
+    monkeypatch.setattr(cmds.session, "fetch_profile", _profile)
+    it = _RankInteraction()
+    db = _RankDB(linked=(7, 8), idents={8: ("P8", "남#KR1", "jp1")})
+    asyncio.run(_rank_cmd(db)(it, 대상=_Member(8)))
+    assert db.saved == [(8, "P8", "남#KR1", "ap")]
+
+
 def test_rank_expired_session(monkeypatch):
     async def _profile(cookies, **kw):
         raise cmds.session.SessionExpired("만료")

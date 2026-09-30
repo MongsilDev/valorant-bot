@@ -100,9 +100,10 @@ _REGION_TO_SHARD = {
     "na": "na", "latam": "na", "br": "na",
     "eu": "eu", "ap": "ap", "kr": "kr",
 }
-# PAS까지 실패했을 때의 최후 폴백.
-_CLUSTER_TO_REGION = {"ap1": "ap", "kr1": "kr", "na1": "na", "na2": "na",
+# PAS까지 실패했을 때의 최후 폴백. region 자리에 온 jp1 같은 cluster 값도 이 표로 정규화
+_CLUSTER_TO_REGION = {"ap1": "ap", "jp1": "ap", "kr1": "kr", "na1": "na", "na2": "na",
                       "eu1": "eu", "eu2": "eu", "br1": "br", "latam1": "latam", "pbe1": "na"}
+SHARDS = ("na", "eu", "ap", "kr")
 
 
 def _decode_jwt_payload(token: str) -> dict:
@@ -129,22 +130,28 @@ def _pas_region(session, access_token: str, id_token: str) -> str:
     return str((_decode_jwt_payload(r.text).get("affinities") or {}).get("live", "")).lower()
 
 
+def to_shard(value: str) -> str:
+    """region 또는 cluster 값을 pd 호스트 shard로. 알 수 없는 값은 ""."""
+    v = (value or "").lower()
+    return _REGION_TO_SHARD.get(v) or _REGION_TO_SHARD.get(_CLUSTER_TO_REGION.get(v, ""), "")
+
+
 def fetch_shard(session, access_token: str, id_token: str = "") -> str:
-    """storefront shard 도출. 토큰 dat.r → PAS affinity → cluster 추론 순.
+    """storefront shard 도출. 토큰 dat.r, PAS affinity, cluster 추론 순으로 유효한 첫 값.
 
     일부 계정은 access_token의 dat에 region('r')이 없고 cluster('c')만 있다.
     그런 계정은 PAS로 실제 지역을 확정해야 엉뚱한 지역의 빈 상점을 조회하지 않는다.
     """
     dat = _decode_jwt_payload(access_token).get("dat", {})
-    region = str(dat.get("r", "")).lower()
-    if not region and id_token:
+    shard = to_shard(str(dat.get("r", "")))
+    if not shard and id_token:
         try:
-            region = _pas_region(session, access_token, id_token)
+            shard = to_shard(_pas_region(session, access_token, id_token))
         except Exception as e:
             log.warning("PAS 지역 조회 실패: %s", e)
-    if not region:
-        region = _CLUSTER_TO_REGION.get(str(dat.get("c", "")).lower(), "")
-    return _REGION_TO_SHARD.get(region, region or "na")
+    if not shard:
+        shard = to_shard(str(dat.get("c", "")))
+    return shard or "na"
 
 
 # ---- QR (Riot Mobile) 로그인 ----

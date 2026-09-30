@@ -7,6 +7,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+import httpx
+
 from src.http import new_session
 from src import profile, riot_auth, store, valapi
 from src.models import TokenSet
@@ -145,9 +147,29 @@ def _riot_id(info: dict) -> str:
     return f"{gn}#{tl}" if gn and tl else ""
 
 
+def _loadout_identity(s, t: TokenSet, puuid: str, shard: str, ver: str) -> dict:
+    """로드아웃 {"card","title"}. 404면 다른 shard로 교차 확인하고 불일치를 로그로 남김."""
+    try:
+        return store.fetch_loadout_identity(s, t, puuid, shard, ver)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 404:
+            raise
+        first = e
+    for sh in _SHARDS:
+        if sh == shard:
+            continue
+        try:
+            ident = store.fetch_loadout_identity(s, t, puuid, sh, ver)
+        except Exception:
+            continue
+        log.warning("로드아웃이 %s가 아닌 %s shard에서 조회됨: puuid=%s", shard, sh, puuid)
+        return ident
+    raise first
+
+
 def _card_icon(s, t: TokenSet, puuid: str, shard: str, ver: str) -> str:
     """장착 플레이어 카드(프로필 사진) 아이콘. resolve_item의 meta 파일캐시 재사용."""
-    cid = store.fetch_player_card_id(s, t, puuid, shard, ver)
+    cid = _loadout_identity(s, t, puuid, shard, ver)["card"]
     if not cid:
         return ""
     return valapi.resolve_item(s, valapi.CARD_TYPE_ID, cid)[1]
@@ -160,6 +182,7 @@ _POOL_WORKERS = 10     # 지갑/프로필 + 아이템 해석 fan-out 동시 실�
 # access token 수명(약 1시간)보다 훨씬 짧게 잡아 만료 전에 항상 갱신되고,
 # 쿠키 회전도 최소 이 주기로는 일어난다. 캐시 경로 실패 시엔 전체 재인증으로 폴백.
 _TOKEN_TTL = 600
+_SHARDS = ("kr", "ap", "na", "eu")
 _TOKEN_CACHE = {}  # ssid 값 → (_AuthCtx, 저장 시각)
 _TOKEN_LOCK = threading.Lock()
 
@@ -430,7 +453,6 @@ async def fetch_account(cookies) -> AccountInfo:
 _PROFILE_TTL = 1800          # 연타 방지: 같은 대상 재조회는 30분 캐시
 _PROFILE_CACHE = {}          # puuid → (ProfileResult, t)
 _PROFILE_LOCK = threading.Lock()
-_SHARDS = ("kr", "ap", "na", "eu")
 _DETAIL_WORKERS = 4          # match-details는 응답이 커서 fan-out 상한을 따로 좁힌다
 _RESULT_DOTS = 10            # 승패 도트 표시 판수
 
@@ -468,9 +490,10 @@ def _probe_mmr(ts, ctx, target, shard_hint):
     함정: 오답 shard도 MMR은 200 + 빈 응답을 준다(2026-07 상점 shard 버그와 동일).
     경쟁 기록이 비면 match-history(오답 shard에서 404)로 교차 확인해야 한다.
     """
-    seen, fallback = [], None
+    seen, fallback, last_err = [], None, None
     for sh in (shard_hint, ctx.shard, *_SHARDS):
-        if not sh or sh in seen:
+        # 저장된 hint에 jp1처럼 pd 호스트가 없는 값이 올 수 있음
+        if sh not in _SHARDS or sh in seen:
             continue
         seen.append(sh)
         try:
@@ -478,7 +501,9 @@ def _probe_mmr(ts, ctx, target, shard_hint):
         except LookupError:
             continue
         except Exception as e:
-            raise StoreError(str(e)) from e
+            log.warning("MMR 조회 실패(shard %s, 다음 shard 시도): %s", sh, e)
+            last_err = e
+            continue
         if profile.has_competitive(mmr):
             return mmr, sh
         if fallback is None:
@@ -490,6 +515,8 @@ def _probe_mmr(ts, ctx, target, shard_hint):
             continue
     if fallback:
         return fallback  # 모든 shard가 비었으면 첫 200 응답으로 랭크 없음 표시
+    if last_err is not None:
+        raise StoreError(str(last_err)) from last_err
     raise StoreError("전적을 찾지 못했어요.")
 
 
@@ -546,7 +573,7 @@ def _fetch_profile_sync(cookies, puuid="", shard="", riot_name="") -> ProfileRes
             if is_self:
                 f_level = ex.submit(ts.call, profile.fetch_level,
                                     ctx.tokens, target, target_shard, ctx.ver)
-                f_loadout = ex.submit(ts.call, store.fetch_loadout_identity,
+                f_loadout = ex.submit(ts.call, _loadout_identity,
                                       ctx.tokens, target, target_shard, ctx.ver)
 
             seasons_l = _safe("시즌 메타", f_meta.result, [])

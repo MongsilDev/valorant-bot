@@ -47,7 +47,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         parse_accessory = staticmethod(
             lambda raw: ([AccessoryItem(type_id="T1", item_id="A1", kc=4000)], 14400))
         fetch_wallet = staticmethod(lambda s, t, p, sh, v: {"vp": 100, "kc": 200})
-        fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "CARD1")
+        fetch_loadout_identity = staticmethod(lambda s, t, p, sh, v: {"card": "CARD1", "title": ""})
 
     monkeypatch.setattr(session, "store", _ST())
 
@@ -118,7 +118,7 @@ def test_fetch_account_summary(monkeypatch):
         puuid_from_token = staticmethod(lambda a: "")
 
     class _ST:
-        fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "C1")
+        fetch_loadout_identity = staticmethod(lambda s, t, p, sh, v: {"card": "C1", "title": ""})
 
     class _VA:
         client_version = staticmethod(lambda s: "1.0")
@@ -513,7 +513,7 @@ def _cache_stubs(monkeypatch, counters):
         parse_bundles = staticmethod(lambda raw: [])
         parse_accessory = staticmethod(lambda raw: ([], 0))
         fetch_wallet = staticmethod(lambda s, t, p, sh, v: {"vp": 0, "kc": 0})
-        fetch_player_card_id = staticmethod(lambda s, t, p, sh, v: "")
+        fetch_loadout_identity = staticmethod(lambda s, t, p, sh, v: {"card": "", "title": ""})
 
     class _VA:
         client_version = staticmethod(lambda s: "1.0")
@@ -577,3 +577,46 @@ def test_token_cache_falls_back_to_full_auth_on_failure(monkeypatch):
         assert "ROT" in session._TOKEN_CACHE
     finally:
         session._TOKEN_CACHE.clear()
+
+
+def test_probe_skips_bad_hint_and_survives_connect_error(monkeypatch):
+    # 저장 shard jp1, 첫 후보 접속 오류여도 다음 shard에서 확보
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+    tried = []
+
+    def _mmr(s, t, puuid, shard, ver):
+        tried.append(shard)
+        if shard == "kr":
+            raise session.httpx.ConnectError("boom")
+        return MMR
+
+    monkeypatch.setattr(session.profile, "fetch_mmr", _mmr)
+    r = asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}],
+                                          puuid="OTHER", shard="jp1"))
+    assert "jp1" not in tried
+    assert r.shard == "ap"
+
+
+def test_loadout_404_cross_checks_other_shards():
+    calls = []
+
+    def _fetch(s, t, puuid, shard, ver):
+        calls.append(shard)
+        if shard == "ap":
+            req = session.httpx.Request("GET", "https://pd.ap.a.pvp.net/x")
+            raise session.httpx.HTTPStatusError(
+                "404", request=req, response=session.httpx.Response(404, request=req))
+        return {"card": "C", "title": ""}
+
+    class _ST:
+        fetch_loadout_identity = staticmethod(_fetch)
+
+    orig = session.store
+    session.store = _ST()
+    try:
+        assert session._loadout_identity(None, None, "P", "ap", "v")["card"] == "C"
+    finally:
+        session.store = orig
+    assert calls[0] == "ap" and len(calls) == 2
+

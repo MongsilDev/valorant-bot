@@ -72,6 +72,19 @@ def test_fetch_shard_cluster_fallback_when_pas_fails():
     assert fetch_shard(_ShardSess(pas_region=None), access, "idtok") == "ap"
 
 
+def test_fetch_shard_maps_jp1_to_ap():
+    # pd.jp1 호스트 없음. region 자리에 온 cluster도 유효 shard로 정규화
+    assert fetch_shard(_ShardSess(), _jwt({"dat": {"r": "jp1"}}), "idtok") == "ap"
+    access = _jwt({"dat": {"c": "jp1"}})
+    assert fetch_shard(_ShardSess(pas_region="jp1"), access, "idtok") == "ap"
+
+
+def test_fetch_shard_unknown_region_falls_through():
+    # 모르는 region은 버리고 PAS, cluster 순으로 폴백
+    access = _jwt({"dat": {"r": "zz9", "c": "kr1"}})
+    assert fetch_shard(_ShardSess(pas_region="zz"), access, "idtok") == "kr"
+
+
 def test_cookie_roundtrip_and_legacy():
     import httpx
     from src.riot_auth import load_cookies, dump_cookies, legacy_cookies
