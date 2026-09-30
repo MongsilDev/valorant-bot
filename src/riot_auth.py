@@ -1,7 +1,6 @@
 import base64
 import json
 import logging
-import os
 import re
 import time
 import uuid as _uuid
@@ -52,13 +51,6 @@ def dump_cookies(session) -> list:
             for c in session.cookies.jar if "riotgames.com" in (c.domain or "")]
 
 
-def _ssid_of(session) -> str:
-    try:
-        return session.cookies.get("ssid") or ""
-    except Exception:  # 같은 이름이 여러 도메인에 있으면 httpx가 CookieConflict를 던진다
-        return ""
-
-
 def reauth(session, cookies) -> TokenSet:
     # Riot은 응답마다 쿠키를 회전 재발급하므로 반환 TokenSet에 갱신본을 실어 보낸다.
     load_cookies(session, cookies)
@@ -90,10 +82,6 @@ def fetch_userinfo(session, access_token: str) -> dict:
     r = session.get("https://auth.riotgames.com/userinfo",
                     headers={"Authorization": f"Bearer {access_token}"})
     return r.json()
-
-
-def fetch_puuid(session, access_token: str) -> str:
-    return fetch_userinfo(session, access_token)["sub"]
 
 
 _REGION_TO_SHARD = {
@@ -238,22 +226,5 @@ def exchange_login_token(login_token: str) -> TokenSet:
         raise RuntimeError(f"authorization 실패: {r2.status_code} {r2.text[:120]}")
     uri = r2.json()["response"]["parameters"]["uri"]
     return TokenSet(access_token=_token_from_uri(uri), id_token=_id_token_from_uri(uri),
-                    ssid=_ssid_of(s), cookies=dump_cookies(s))
+                    cookies=dump_cookies(s))
 
-
-def login_via_qr(session, country_code: str = "ko-KR", qr_url_file: str = None,
-                 timeout: int = 180) -> TokenSet:
-    import qrcode
-    info = create_qr_login(session, country_code)
-    if qr_url_file:
-        with open(qr_url_file, "w") as f:
-            f.write(info["qr_url"])
-    qr = qrcode.QRCode()
-    qr.add_data(info["qr_url"])
-    qr.print_ascii()
-    os.makedirs(".cache", exist_ok=True)
-    qr.make_image().save(".cache/login_qr.png")
-    print("Riot Mobile 앱으로 위 QR 스캔(또는 폰에서 아래 URL 열기) 후 승인:")
-    print(info["qr_url"], flush=True)
-    login_token = poll_qr_login(session, info["sdk_sid"], country_code, timeout=timeout)
-    return exchange_login_token(login_token)
