@@ -14,6 +14,10 @@ from src import store
 
 log = logging.getLogger("valorant-bot.client")
 
+# 음성 기능을 쓰지 않아 PyNaCl, davey 미설치 경고를 끔
+discord.VoiceClient.warn_nacl = False
+discord.VoiceClient.warn_dave = False
+
 _CURRENCY_ICONS = {
     "vp": f"https://media.valorant-api.com/currencies/{store.VP_UUID}/displayicon.png",
     "kc": f"https://media.valorant-api.com/currencies/{store.KC_UUID}/displayicon.png",
