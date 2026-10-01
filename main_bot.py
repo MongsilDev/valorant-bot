@@ -37,7 +37,6 @@ _load_env()
 sentry_sdk.init(
     dsn=os.environ.get("SENTRY_DSN", ""),
     traces_sample_rate=0.1,
-    environment="production",
     before_send=_sentry_before_send,
     # 핸들러 지역변수에 복호화된 인증 쿠키가 살아 있다. 기본 스크러버는 안 지운다.
     include_local_variables=False,
