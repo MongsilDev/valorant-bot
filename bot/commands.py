@@ -32,7 +32,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         # defer 후 죽으면 사용자에게 '응답 없음'으로 남는다.
         log.error("명령 오류(%s): %s", interaction.command and interaction.command.name, error,
                   exc_info=error)
-        msg = views.build_text_view("오류가 발생했습니다. 잠시 후 다시 시도해주세요.")
+        msg = views.build_text_view("오류가 발생했습니다.\n잠시 후 다시 시도해주세요.")
         try:
             if interaction.response.is_done():
                 await interaction.followup.send(view=msg, ephemeral=True)
@@ -59,13 +59,13 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.SessionExpired:
             await interaction.delete_original_response()
             await interaction.followup.send(
-                view=views.build_text_view("세션이 만료됐습니다. `/계정`에서 다시 로그인해주세요."),
+                view=views.build_text_view("세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요."),
                 ephemeral=True)
             return
         except session.StoreError as e:
             _log_store_error("상점 조회", e)
             await interaction.delete_original_response()
-            msg = e.user_message or "상점을 불러오지 못했습니다. 잠시 후 다시 시도해주세요."
+            msg = e.user_message or "상점을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요."
             await interaction.followup.send(view=views.build_text_view(msg), ephemeral=True)
             return
         await db.refresh_cookies(uid, result.cookies, ref)
@@ -108,7 +108,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             if "#" not in 닉네임.strip().strip("#"):
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        "계정을 찾지 못했습니다. `이름#태그` 형식을 확인해주세요."),
+                        "계정을 찾지 못했습니다.\n`이름#태그` 형식을 확인해주세요."),
                     ephemeral=True)
                 return
             kwargs = {"riot_name": 닉네임.strip()}
@@ -119,13 +119,13 @@ def setup_commands(tree: app_commands.CommandTree, db):
         except session.SessionExpired:
             await interaction.delete_original_response()
             await interaction.followup.send(
-                view=views.build_text_view("세션이 만료됐습니다. `/계정`에서 다시 로그인해주세요."),
+                view=views.build_text_view("세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요."),
                 ephemeral=True)
             return
         except session.StoreError as e:
             _log_store_error("랭크 조회", e)
             await interaction.delete_original_response()
-            msg = e.user_message or "프로필을 불러오지 못했습니다. 잠시 후 다시 시도해주세요."
+            msg = e.user_message or "프로필을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요."
             await interaction.followup.send(
                 view=views.build_text_view(msg), ephemeral=True)
             return
@@ -143,7 +143,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         maps = await session.fetch_maps()
         if not maps:
             await interaction.followup.send(
-                view=views.build_text_view("맵 목록을 불러오지 못했습니다. 잠시 후 다시 시도해주세요."))
+                view=views.build_text_view("맵 목록을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요."))
             return
         view = views.MapRouletteView(maps)
         view.message = await interaction.followup.send(embed=views.map_spin_embed())
@@ -164,7 +164,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         if len(members) < teams.ROSTER:
             await interaction.response.send_message(
                 view=views.build_text_view(
-                    f"5대5 내전은 {teams.ROSTER}명이 필요합니다. 지금 {len(members)}명입니다."),
+                    f"5대5 내전은 {teams.ROSTER}명이 필요합니다.\n지금 {len(members)}명입니다."),
                 ephemeral=True)
             return
         if len(members) > teams.ROSTER:
@@ -172,7 +172,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 await interaction.response.send_message(
                     view=views.build_text_view(
                         f"음성채널 인원이 {views.SELECT_MAX}명을 넘으면 팀을 짤 수 없습니다."
-                        " 인원을 줄이고 다시 시도해주세요."),
+                        "\n인원을 줄이고 다시 시도해주세요."),
                     ephemeral=True)
                 return
             pick = views.TeamPickView(members)
@@ -236,7 +236,7 @@ def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView
               else "상태: **미연동**\n로그인하면 `/상점`과 `/랭크`를 쓸 수 있습니다.")
     view = _account_view(discord.ui.TextDisplay(
         f"## 👤 계정\n{status}\n\n"
-        "⚠️ 비공식 툴입니다. 본인 계정만 자기 책임하에 사용해주세요."), btn)
+        "⚠️ 비공식 툴입니다.\n본인 계정만 자기 책임하에 사용해주세요."), btn)
     return view
 
 
@@ -248,7 +248,7 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
         cookies, _ = await db.load_cookies(interaction.user.id)
         await db.delete(interaction.user.id)
         await interaction.response.edit_message(
-            view=views.build_text_view("로그아웃했습니다. `/계정`으로 다시 로그인할 수 있습니다."))
+            view=views.build_text_view("로그아웃했습니다.\n`/계정`으로 다시 로그인할 수 있습니다."))
         if cookies:
             # 응답을 먼저 보낸 뒤 호출한다. Riot 왕복이 3초 인터랙션 응답 한도를 넘길 수 있다.
             await session.riot_logout(cookies)
@@ -295,7 +295,7 @@ async def _do_login(interaction: discord.Interaction, db):
         if not token:
             log.info("QR 로그인 만료: user=%s", interaction.user.id)
             await interaction.edit_original_response(
-                view=views.build_text_view("❌ QR 승인 시간이 지났습니다. `/계정`에서 다시 시도해주세요."),
+                view=views.build_text_view("❌ QR 승인 시간이 지났습니다.\n`/계정`에서 다시 시도해주세요."),
                 attachments=[])
             return
 
@@ -306,14 +306,14 @@ async def _do_login(interaction: discord.Interaction, db):
                                    ident["riot_id"], ident["shard"])
         log.info("QR 로그인 완료: user=%s", interaction.user.id)
         await interaction.edit_original_response(
-            view=views.build_text_view("✅ 로그인했습니다. 이제 `/상점`과 `/랭크`를 쓸 수 있습니다."),
+            view=views.build_text_view("✅ 로그인했습니다.\n이제 `/상점`과 `/랭크`를 쓸 수 있습니다."),
             attachments=[])
     except Exception:
         log.exception("QR 로그인 실패: user=%s", interaction.user.id)
         try:
             await interaction.edit_original_response(
                 view=views.build_text_view(
-                    "❌ 로그인하지 못했습니다. 잠시 후 `/계정`에서 다시 시도해주세요."),
+                    "❌ 로그인하지 못했습니다.\n잠시 후 `/계정`에서 다시 시도해주세요."),
                 attachments=[])
         except Exception:
             pass

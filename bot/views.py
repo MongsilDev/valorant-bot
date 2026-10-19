@@ -209,7 +209,7 @@ class StoreView(_ExpiringView):
         if interaction.user.id != self.owner_id:
             await interaction.response.send_message(
                 view=build_text_view(
-                    "이 상점은 명령을 실행한 유저만 전환할 수 있습니다. `/상점`으로 직접 열어주세요."),
+                    "이 상점은 명령을 실행한 유저만 전환할 수 있습니다.\n`/상점`으로 직접 열어주세요."),
                 ephemeral=True)
             return False
         return True
@@ -468,7 +468,7 @@ class TeamDraftView(_RouletteView):
             await interaction.followup.send(
                 view=build_text_view(
                     f"`{teams.VC_ATTACK}`, `{teams.VC_DEFENSE}` 음성채널을 찾지 못했습니다."
-                    " 이 이름으로 음성채널을 만든 뒤 다시 눌러주세요."),
+                    "\n이 이름으로 음성채널을 만든 뒤 다시 눌러주세요."),
                 ephemeral=True)
             return
         failed, jobs = [], []
@@ -530,7 +530,7 @@ class TeamPickView(ExpiringLayout):
         if len(pool) != teams.ROSTER:
             await interaction.response.send_message(
                 view=build_text_view(
-                    f"대상을 {teams.ROSTER}명으로 맞춰주세요. 지금 {len(pool)}명입니다."),
+                    f"대상을 {teams.ROSTER}명으로 맞춰주세요.\n지금 {len(pool)}명입니다."),
                 ephemeral=True)
             return
         players, meta, missing = resolve_roster(pool)
@@ -547,7 +547,7 @@ class TeamPickView(ExpiringLayout):
             self.stop()  # stop 뒤에는 on_timeout 미발화
             await launch_draft(message, players, meta, interaction.guild)
         except Exception:
-            notice = build_text_view("배정을 시작하지 못했습니다. 잠시 후 다시 시도해주세요.")
+            notice = build_text_view("배정을 시작하지 못했습니다.\n잠시 후 다시 시도해주세요.")
             if interaction.response.is_done():
                 await interaction.followup.send(view=notice, ephemeral=True)
             else:

@@ -496,7 +496,7 @@ def _resolve_target(ctx, puuid, shard, riot_name):
         target = _call(profile.resolve_alias, ctx.tokens.access_token,
                        name.strip(), tag.strip())
         if not target:
-            raise StoreError(user_message="계정을 찾지 못했습니다. `이름#태그` 형식을 확인해주세요.")
+            raise StoreError(user_message="계정을 찾지 못했습니다.\n`이름#태그` 형식을 확인해주세요.")
         return target, "", target == ctx.puuid
     if puuid:
         return puuid, shard, puuid == ctx.puuid
