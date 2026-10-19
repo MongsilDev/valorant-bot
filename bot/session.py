@@ -536,7 +536,7 @@ def _probe_mmr(ts, ctx, target, shard_hint):
         return fallback  # 모든 shard가 비었으면 첫 200 응답으로 랭크 없음 표시
     if last_err is not None:
         raise StoreError(str(last_err)) from last_err
-    raise StoreError(user_message="전적을 찾지 못했습니다.")
+    raise StoreError(user_message="전적을 찾지 못했습니다.\n발로란트를 플레이한 계정인지 확인해주세요.")
 
 
 def _collect_matches(ts, ctx, target, shard) -> list:
