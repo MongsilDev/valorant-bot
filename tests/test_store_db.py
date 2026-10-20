@@ -111,7 +111,7 @@ def test_identity_roundtrip(tmp_path):
 
 
 def test_identity_migration_old_schema(tmp_path):
-    # 구 스키마 DB에 init()을 다시 돌려도 컬럼이 추가되고 기존 행이 살아있다.
+    # 구 스키마 DB에 init()을 다시 실행해도 컬럼이 추가되고 기존 행이 유지된다.
     path = str(tmp_path / "old.db")
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE accounts(discord_user_id INTEGER PRIMARY KEY, "
@@ -132,7 +132,7 @@ def test_identity_migration_old_schema(tmp_path):
 
 
 def test_refresh_cas_keeps_updated_at_and_never_resurrects(tmp_path):
-    # refresh는 (1) 연동일 보존 (2) 읽은 뒤 바뀐 행(재로그인) 미덮어씀 (3) 없는 행(로그아웃) 부활 없음.
+    # refresh는 (1) 연동일 보존 (2) 읽은 뒤 바뀐 행(재로그인) 미덮어씀 (3) 없는 행(로그아웃) 재생성 없음.
     path = str(tmp_path / "acc.db")
     db = StoreDB(path, Fernet.generate_key().decode())
 
@@ -153,9 +153,9 @@ def test_refresh_cas_keeps_updated_at_and_never_resurrects(tmp_path):
         assert cookies[0]["value"] == "ROT"
         assert await db.updated_at(1) == "2020-01-01"  # 연동일 보존
         await db.save_cookies(1, _CK)  # 조회 도중 재로그인이 먼저 저장된 상황
-        await db.refresh_cookies(1, new, ref2)  # ref2는 이제 낡은 기준값 → no-op
+        await db.refresh_cookies(1, new, ref2)  # ref2는 이제 낡은 기준값이라 no-op
         assert (await db.load_cookies(1))[0] == _CK
-        await db.refresh_cookies(99, new, ref2)  # 미연동 uid → 부활 없음
+        await db.refresh_cookies(99, new, ref2)  # 미연동 uid는 행 재생성 없음
         assert await db.exists(99) is False
 
     asyncio.run(check())

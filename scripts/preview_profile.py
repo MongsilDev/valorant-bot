@@ -1,4 +1,4 @@
-"""실계정으로 fetch_profile을 돌려 테스트 채널에 프로필 embed를 전송한다.
+"""실계정으로 fetch_profile을 실행해 테스트 채널에 프로필 embed를 전송한다.
 
 사용: .venv/bin/python scripts/preview_profile.py [닉네임#태그]
 쿠키: .cache/preview_cookies.json. 없으면 QR 로그인(.cache/preview_qr.png 스캔) 후 저장.
@@ -36,7 +36,7 @@ def _qr_login() -> list:
     info = riot_auth.create_qr_login(s)
     os.makedirs(".cache", exist_ok=True)
     qrcode.make(info["qr_url"]).save(QR_PATH)
-    print(f"QR 저장: {QR_PATH} — Riot Mobile로 스캔 후 승인 (180초)", flush=True)
+    print(f"QR 저장: {QR_PATH}, Riot Mobile로 스캔 후 승인 (180초)", flush=True)
     token = riot_auth.poll_qr_login(s, info["sdk_sid"], timeout=180)
     ts = riot_auth.exchange_login_token(token)
     return ts.cookies

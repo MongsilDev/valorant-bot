@@ -31,7 +31,7 @@ def test_bundle_free_item_and_truncation_marker():
     # disc=0(100% 할인, 증정)은 정가가 아니라 할인 라인으로, 절단 시 요약에 "외 N종" 표기.
     b = BundleInfo("메가", 1425, 2375, 40, reset_unix=3000, more=4, items=[
         BundleItemView("증정 카드", 375, 0, pct=100),
-        BundleItemView("이상 데이터", 0, 825),  # base 누락 → disc라도 표시
+        BundleItemView("이상 데이터", 0, 825),  # base 누락 시 disc라도 표시
     ])
     embeds = views._bundle_embeds(b)
     assert "외 4종" in embeds[0].description               # 절단 알림
@@ -41,7 +41,7 @@ def test_bundle_free_item_and_truncation_marker():
 
 
 def test_store_view_multiple_bundles_get_named_buttons():
-    # 동시 운영 번들 2개 → 버튼도 2개, 라벨은 번들 이름으로 구분. 탭별 만료, 내용 독립.
+    # 동시 운영 번들 2개면 버튼도 2개, 라벨은 번들 이름으로 구분. 탭별 만료, 내용 독립.
     r = _full_result()
     r.bundles.append(BundleInfo("아콜라이트", 2930, 4180, 30, reset_unix=5000,
                                 items=[BundleItemView("아콜라이트 밴달", 1775, 1240)]))
@@ -148,7 +148,7 @@ def test_map_roulette_spin(monkeypatch):
     assert final["embed"].title.startswith("🎲 ")
     assert final["embed"].image.url in ("http://i/a", "http://i/s")  # 와이드 배너
     assert [c.label for c in v.children] == ["다시 뽑기"]
-    # 재추첨: 이미 나온 맵은 후보에서 제외, 맵 2개면 반드시 다른 맵.
+    # 재추첨: 이미 선택된 맵은 후보에서 제외, 맵 2개면 반드시 다른 맵.
     first = v.last
     asyncio.run(v.spin())
     assert v.last != first
@@ -176,7 +176,7 @@ def test_map_reroll_no_animation_and_cumulative_exclusion():
     # 무연출 spin: 프레임 없이 결과 편집 1회.
     asyncio.run(v.spin(animate=False))
     assert len(edits) == 1 and edits[0]["view"] is v
-    # 누적 제외: 메시지에서 나온 맵은 다시 안 나옴, 3회면 3맵 전부 소진.
+    # 누적 제외: 메시지에서 선택된 맵은 다시 선택되지 않음, 3회면 3맵 전부 소진.
     asyncio.run(v.spin(animate=False))
     asyncio.run(v.spin(animate=False))
     assert v.drawn == {"어센트", "서밋", "펄"}
@@ -285,7 +285,7 @@ def test_profile_embed_unranked_minimal():
 
 
 def test_profile_embed_other_player_no_self_only_info():
-    # 타인 조회: 카드, 레벨, 칭호 없음 → author 아이콘과 배너, footer 칭호 생략.
+    # 타인 조회: 카드, 레벨, 칭호가 없으면 author 아이콘과 배너, footer 칭호 생략.
     from src.profile import ProfileResult
     r = ProfileResult(riot_id="남#KR1", tier=14, tier_name="골드 3",
                       tier_icon="http://t14", tier_color=0xECCE56, rr=12,

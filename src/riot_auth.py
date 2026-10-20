@@ -52,7 +52,7 @@ def dump_cookies(session) -> list:
 
 
 def reauth(session, cookies) -> TokenSet:
-    # Riot은 응답마다 쿠키를 회전 재발급하므로 반환 TokenSet에 갱신본을 실어 보낸다.
+    # Riot은 응답마다 쿠키를 회전 재발급하므로 반환 TokenSet에 갱신본을 포함한다.
     load_cookies(session, cookies)
     params = {
         "client_id": "play-valorant-web-prod",
@@ -88,7 +88,7 @@ _REGION_TO_SHARD = {
     "na": "na", "latam": "na", "br": "na",
     "eu": "eu", "ap": "ap", "kr": "kr",
 }
-# PAS까지 실패했을 때의 최후 폴백. region 자리에 온 jp1 같은 cluster 값도 이 표로 정규화
+# PAS까지 실패했을 때의 최후 폴백. region 값으로 받은 jp1 같은 cluster 값도 이 표로 정규화
 _CLUSTER_TO_REGION = {"ap1": "ap", "jp1": "ap", "kr1": "kr", "na1": "na", "na2": "na",
                       "eu1": "eu", "eu2": "eu", "br1": "br", "latam1": "latam", "pbe1": "na"}
 SHARDS = ("na", "eu", "ap", "kr")
@@ -162,7 +162,7 @@ def create_qr_login(session, country_code: str = "ko-KR") -> dict:
         "https://authenticate.riotgames.com/api/v1/login",
         headers={**base, "User-Agent": _UA_AUTHENTICATOR, "Content-Type": "application/json"},
         json={"client_id": "riot-client", "language": language, "platform": "windows",
-              "remember": True, "type": "auth", "qrcode": {}},  # remember 없으면 세션이 24시간에 끊긴다
+              "remember": True, "type": "auth", "qrcode": {}},  # remember 없으면 세션이 24시간에 만료된다
     )
     d = r.json()
     cluster, suuid, ts = d.get("cluster"), d.get("suuid"), d.get("timestamp")
@@ -204,7 +204,7 @@ def poll_qr_login(session, sdk_sid: str, country_code: str = "ko-KR",
 
 
 def exchange_login_token(login_token: str) -> TokenSet:
-    """login_token → access_token + 인증 쿠키 전체 (fresh 세션)."""
+    """login_token으로 access_token + 인증 쿠키 전체 획득 (fresh 세션)."""
     from src.http import new_session
     s = new_session()
     sdk_sid = str(_uuid.uuid4())

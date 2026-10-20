@@ -67,7 +67,7 @@ def _parse_one_bundle(b: dict) -> BundleData | None:
             disc=int(it.get("DiscountedPrice") or 0),
             pct=round((it.get("DiscountPercent") or 0) * 100),
         ))
-    # 레거시 단수 Bundle은 필드가 JSON null로 올 수 있음.
+    # 레거시 단수 Bundle은 필드가 JSON null일 수 있음.
     return BundleData(
         data_asset_id=b["DataAssetID"],
         base=int((b.get("TotalBaseCost") or {}).get(VP_UUID, 0)),
@@ -137,7 +137,7 @@ def fetch_storefront(session, tokens: TokenSet, puuid: str, shard: str, client_v
     url = f"https://pd.{shard}.a.pvp.net/store/v2/storefront/{puuid}"
     headers = _pd_headers(tokens, client_version)
     r = session.get(url, headers=headers)
-    if r.status_code == 404:  # v2 미지원 shard → v3 POST 폴백
+    if r.status_code == 404:  # v2 미지원 shard는 v3 POST 폴백
         url3 = f"https://pd.{shard}.a.pvp.net/store/v3/storefront/{puuid}"
         r = session.post(url3, headers=headers, json={})
     r.raise_for_status()

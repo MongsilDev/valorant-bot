@@ -40,9 +40,9 @@ def balance(players, exclude=None, rng=random):
 
     players: [(id, weight), ...], 정확히 ROSTER(10)명.
     exclude: 직전 분할(첫 side의 frozenset). 재배정 시 직전 조합은 후보에서 아예
-    빼므로(대안 분할이 항상 존재) 같은 조합이 다시 나오지 않고, 남은 최소차 후보
+    빼므로(대안 분할이 항상 존재) 같은 조합이 다시 선택되지 않고, 남은 최소차 후보
     중에서는 직전과 팀메이트가 가장 덜 겹치는 분할만 남긴다.
-    반환: (side_a, side_b). side_a는 항상 players[0]을 포함(대칭 중복 제거 → 재배정
+    반환: (side_a, side_b). side_a는 항상 players[0]을 포함(대칭 중복 제거로 재배정
     제외가 일관). 어느 쪽이 공격인지는 호출부에서 코인플립으로 정한다.
     """
     ids = [p[0] for p in players]

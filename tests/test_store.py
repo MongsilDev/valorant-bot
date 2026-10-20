@@ -15,7 +15,7 @@ def test_parse_storefront():
 
 
 def test_parse_bundles_handles_null_totals():
-    # 레거시 단수 Bundle은 total/할인/Items가 JSON null로 올 수 있음 → 크래시 없이 0.
+    # 레거시 단수 Bundle은 total/할인/Items가 JSON null일 수 있음. 크래시 없이 0.
     data = {"FeaturedBundle": {"Bundle": {
         "DataAssetID": "B1",
         "TotalBaseCost": None, "TotalDiscountedCost": None,

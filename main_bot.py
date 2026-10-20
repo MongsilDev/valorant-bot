@@ -5,7 +5,7 @@ import sentry_sdk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-# discord.py 로깅을 LoggingIntegration이 자동 수집한다. 재시도되는 네트워크 예외는 뺀다.
+# discord.py 로깅을 LoggingIntegration이 자동 수집한다. 재시도되는 네트워크 예외는 제외한다.
 _NOISE_EXC_NAMES = (
     "TimeoutException", "ConnectTimeout", "ReadTimeout", "PoolTimeout",
     "ConnectError", "ReadError", "RemoteProtocolError",
@@ -32,13 +32,13 @@ def _load_env():
                 os.environ.setdefault(k.strip(), v.strip())
 
 
-# 배포 직후 import 오류도 잡히도록 프로젝트 import보다 먼저 초기화
+# 배포 직후 import 오류도 수집되도록 프로젝트 import보다 먼저 초기화
 _load_env()
 sentry_sdk.init(
     dsn=os.environ.get("SENTRY_DSN", ""),
     traces_sample_rate=0.1,
     before_send=_sentry_before_send,
-    # 핸들러 지역변수에 복호화된 인증 쿠키가 살아 있다. 기본 스크러버는 안 지운다.
+    # 핸들러 지역변수에 복호화된 인증 쿠키가 남아 있다. 기본 스크러버는 안 지운다.
     include_local_variables=False,
 )
 

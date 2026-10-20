@@ -134,12 +134,12 @@ def _safe(label: str, fn, default):
 
 
 def _reset_ts(rem: int) -> int:
-    """남은초 → 만료 unix. API가 …:59:59로 주므로 분 올림해 정각으로."""
+    """남은초를 만료 unix로 변환. API가 HH:59:59 기준으로 반환하므로 분 올림해 정각으로."""
     return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
 
 
 def _reauth(s, cookies):
-    """쿠키 재인증 → TokenSet(access_token, id_token, 회전된 cookies). 실패는 곧 재로그인 필요."""
+    """쿠키 재인증 결과 TokenSet(access_token, id_token, 회전된 cookies). 실패는 곧 재로그인 필요."""
     try:
         return riot_auth.reauth(s, cookies)
     except ValueError as e:
@@ -191,13 +191,13 @@ _POOL_WORKERS = 10     # 지갑/프로필 + 아이템 해석 fan-out 동시 실�
 # 쿠키 회전도 최소 이 주기로는 일어난다. 캐시 경로 실패 시엔 전체 재인증으로 폴백.
 _TOKEN_TTL = 600
 _SHARDS = ("kr", "ap", "na", "eu")
-_TOKEN_CACHE = {}  # ssid 값 → (_AuthCtx, 저장 시각)
+_TOKEN_CACHE = {}  # ssid 값: (_AuthCtx, 저장 시각)
 _TOKEN_LOCK = threading.Lock()
 _CACHE_MAX = 256
 
 
 def _put_bounded(cache: dict, key, value, ttl: float) -> None:
-    """만료 항목을 치우고 상한을 넘으면 오래된 것부터 버린 뒤 저장. 락은 호출부가 보유."""
+    """만료 항목을 삭제하고 상한을 넘으면 오래된 것부터 삭제한 뒤 저장. 락은 호출부가 보유."""
     now = time.time()
     for k in [k for k, (_, t) in cache.items() if now - t >= ttl]:
         del cache[k]
@@ -260,7 +260,7 @@ def _cached_auth(cookies):
 
 
 def _cache_auth(ctx: _AuthCtx, request_cookies) -> None:
-    # 다음 조회는 회전된 쿠키로 오므로 회전 ssid를 키로 쓴다(회전이 없었으면 요청 ssid).
+    # 다음 조회는 회전된 쿠키를 사용하므로 회전 ssid를 키로 쓴다(회전이 없었으면 요청 ssid).
     key = _cookie_ssid(ctx.cookies) or _cookie_ssid(request_cookies)
     if not key:
         return
@@ -304,7 +304,7 @@ def _authenticate(s, cookies) -> _AuthCtx:
             f_ent = ex.submit(_call, riot_auth.fetch_entitlements, access)
             f_ver = ex.submit(_call, valapi.client_version)
             f_shard = ex.submit(_call, riot_auth.fetch_shard, access, reauthed.id_token)
-            # userinfo/entitlements는 200이어도 필드 누락 시 = 토큰 사실상 만료 → 재로그인 유도.
+            # userinfo/entitlements는 200이어도 필드 누락 시 = 토큰 사실상 만료, 재로그인 유도.
             try:
                 info = f_info.result()
                 ent = f_ent.result()
@@ -337,7 +337,7 @@ def _night_skin(s, x) -> NightSkin:
 
 
 def _bundle_item(s, x) -> BundleItemView:
-    # 아이템 하나의 메타 해석 실패가 번들 섹션 전체를 드랍시키지 않도록 개별 폴백.
+    # 아이템 하나의 메타 해석 실패로 번들 섹션 전체가 누락되지 않도록 개별 폴백.
     try:
         name, icon = valapi.resolve_item(s, x.type_id, x.item_id)
     except Exception:
@@ -403,7 +403,7 @@ def _fetch_store_body(ctx: _AuthCtx) -> StoreResult:
             except Exception as e:
                 raise StoreError(str(e)) from e
 
-            # 선택 상점은 각각 독립 best-effort. 항목 해석은 위 풀에서 병렬로 돈다.
+            # 선택 상점은 각각 독립 best-effort. 항목 해석은 위 풀에서 병렬 실행.
             night, night_rem = _safe("야시장", lambda: _night_section(ex, ts, raw), ([], 0))
             bundles = _safe("번들", lambda: _bundle_section(ex, ts, raw), [])
             accessory, acc_rem = _safe("장식", lambda: _accessory_section(ex, ts, raw), ([], 0))
@@ -431,7 +431,7 @@ def _fetch_account_sync(cookies) -> AccountInfo:
     """계정 요약: Riot ID + 서버(필수) + 프로필 카드(best-effort).
 
     필수는 userinfo 하나뿐: 카드에만 필요한 entitlements/버전/로드아웃 실패로
-    이미 확보 가능한 Riot ID, 서버까지 버리지 않는다.
+    이미 확보 가능한 Riot ID, 서버까지 누락하지 않는다.
     """
     s = new_session()
     try:
@@ -441,7 +441,7 @@ def _fetch_account_sync(cookies) -> AccountInfo:
             info = riot_auth.fetch_userinfo(s, access)
             puuid = info["sub"]
         except KeyError as e:
-            # 200이어도 sub 누락 = 토큰 사실상 만료 → 재로그인 유도(상점 플로우와 동일 판정).
+            # 200이어도 sub 누락 = 토큰 사실상 만료, 재로그인 유도(상점 플로우와 동일 판정).
             raise SessionExpired(f"인증 응답 필드 없음(만료 추정): {e}")
         except SessionExpired:
             raise
@@ -506,12 +506,12 @@ def _resolve_target(ctx, puuid, shard, riot_name):
 def _probe_mmr(ts, ctx, target, shard_hint):
     """shard 후보를 순서대로 시도해 MMR 확보. (mmr, 확정 shard).
 
-    함정: 오답 shard도 MMR은 200 + 빈 응답을 준다(2026-07 상점 shard 버그와 동일).
+    함정: 오답 shard도 MMR은 200 + 빈 응답을 반환한다(2026-07 상점 shard 버그와 동일).
     경쟁 기록이 비면 match-history(오답 shard에서 404)로 교차 확인해야 한다.
     """
     seen, fallback, last_err = [], None, None
     for sh in (shard_hint, ctx.shard, *_SHARDS):
-        # 저장된 hint에 jp1처럼 pd 호스트가 없는 값이 올 수 있음
+        # 저장된 hint가 jp1처럼 pd 호스트가 없는 값일 수 있음
         if sh not in _SHARDS or sh in seen:
             continue
         seen.append(sh)
@@ -575,7 +575,7 @@ def _fetch_profile_sync(cookies, puuid="", shard="", riot_name="") -> ProfileRes
     target, target_shard, is_self = _resolve_target(ctx, puuid, shard, riot_name)
     hit = _cached_profile(target)
     if hit is not None:
-        # 캐시 히트여도 인증은 이미 거쳤으므로 회전 쿠키는 실어 보낸다.
+        # 캐시 히트여도 인증은 이미 거쳤으므로 회전 쿠키는 결과에 포함한다.
         return dataclasses.replace(hit, cookies=ctx.cookies)
 
     ts = _ThreadSessions()
@@ -612,7 +612,7 @@ def _fetch_profile_sync(cookies, puuid="", shard="", riot_name="") -> ProfileRes
                                                             target_shard), [])
             stats = profile.aggregate_stats(entries)
 
-            # 카드·타이틀·레벨: 본인은 전용 API(실시간), 타인은 최근 매치에서
+            # 카드, 타이틀, 레벨: 본인은 전용 API(실시간), 타인은 최근 매치에서
             card_id, title_id, level = "", "", 0
             if is_self:
                 level = _safe("레벨", f_level.result, 0)
@@ -684,7 +684,7 @@ def _fetch_maps_sync() -> list:
     try:
         return valapi.standard_maps(s)
     except Exception as e:
-        # 전송계층 예외(접속 불가 등)도 빈 리스트로: commands의 안내 문구 경로를 태운다.
+        # 전송계층 예외(접속 불가 등)도 빈 리스트로: commands의 안내 문구 경로로 처리한다.
         log.warning("맵 목록 조회 실패: %s", e)
         return []
     finally:
@@ -717,7 +717,7 @@ async def poll_login(session_obj, sdk_sid: str):
 
 def _riot_logout_sync(cookies) -> None:
     """Riot 서버측 세션 종료(best-effort). persist 세션은 자연 만료가 없어
-    로컬 행 삭제만으로는 자격증명이 서버에 살아남는다. 실패는 무해라 삼킨다."""
+    로컬 행 삭제만으로는 자격증명이 서버에 유효하게 남는다. 실패는 무해라 무시한다."""
     s = new_session()
     try:
         riot_auth.load_cookies(s, cookies)
@@ -756,5 +756,5 @@ def _exchange_sync(login_token: str):
 
 
 async def exchange(login_token: str):
-    """login_token → (인증 쿠키, identity dict). identity는 실패 시 빈 dict."""
+    """login_token으로 (인증 쿠키, identity dict) 획득. identity는 실패 시 빈 dict."""
     return await asyncio.to_thread(_exchange_sync, login_token)

@@ -1,7 +1,7 @@
 """'/랭크' 프로필 도메인: PD 호출과 순수 파서.
 
 티어 정규화: 구 에피소드(어센던트 이전) 티어 번호를 하드코딩 오프셋 대신
-시즌→티어셋 매핑으로 최신 세트 번호로 환산한다.
+시즌별 티어셋 매핑으로 최신 세트 번호로 환산한다.
 """
 import datetime
 import json
@@ -76,7 +76,7 @@ def seasonal_of(mmr: dict, act_id: str):
 
 
 def has_competitive(mmr: dict) -> bool:
-    """경쟁전 기록 유무. 오답 shard의 MMR도 200 빈 응답으로 오므로 shard 판정에 쓴다."""
+    """경쟁전 기록 유무. 오답 shard의 MMR도 200 빈 응답을 반환하므로 shard 판정에 쓴다."""
     return bool(((mmr.get("QueueSkills") or {}).get("competitive") or {})
                 .get("SeasonalInfoBySeasonID"))
 
@@ -86,7 +86,7 @@ def _div(s: str) -> str:
 
 
 def _ranked_positions(tier_set: dict) -> dict:
-    """tier 번호 → (division, 등급 내 순번). UNRANKED/INVALID 제외."""
+    """tier 번호를 (division, 등급 내 순번)으로 변환. UNRANKED/INVALID 제외."""
     pos, counts = {}, {}
     for t in sorted(tier_set.get("tiers") or [], key=lambda x: x["tier"]):
         d = _div(t.get("division"))
@@ -119,7 +119,7 @@ def canonical_tier(comp_seasons: list, tier_sets: list, season_id: str, tier: in
 
 def peak_of(mmr: dict, comp_seasons: list, tier_sets: list) -> tuple:
     """전 시즌 최고 티어 (canonical, season_id). WinsByTier는 무승 도달 티어를
-    놓치므로 CompetitiveTier도 후보에 넣는다. 동률이면 늦은 시즌 우선."""
+    누락하므로 CompetitiveTier도 후보에 넣는다. 동률이면 늦은 시즌 우선."""
     starts = {c.get("seasonUuid"): c.get("startTime") or "" for c in comp_seasons}
     infos = ((mmr.get("QueueSkills") or {}).get("competitive") or {}) \
         .get("SeasonalInfoBySeasonID") or {}
@@ -180,7 +180,7 @@ def fetch_match_ids(session, tokens, puuid, shard, ver, queue: str = "") -> list
     r = session.get(f"{_pd(shard)}/match-history/v1/history/{puuid}",
                     params=params, headers=_pd_headers(tokens, ver))
     if r.status_code == 404:
-        # MMR과 달리 match-history는 오답 shard에서 404가 온다(실측) → shard 판정 신호.
+        # MMR과 달리 match-history는 오답 shard에서 404를 반환한다(실측). shard 판정 신호.
         raise LookupError(f"match-history 404 (shard {shard})")
     r.raise_for_status()
     keep = {queue} if queue else MATCH_QUEUES
@@ -191,8 +191,8 @@ def fetch_match_ids(session, tokens, puuid, shard, ver, queue: str = "") -> list
 def fetch_match_player(session, tokens, mid, puuid, shard, ver):
     """매치 상세에서 대상의 스탯과 장착 정보 요약. 대상이 매치에 없으면 None.
 
-    스탯(K/D, ACS 재료)은 players[].stats, ADR·헤드샷% 재료는 roundResults의
-    피해 내역에서 뽑는다. 카드·칭호·레벨은 본인 전용 API가 안 주는 타인 정보 대체용.
+    스탯(K/D, ACS 재료)은 players[].stats, ADR, 헤드샷% 재료는 roundResults의
+    피해 내역에서 추출한다. 카드, 칭호, 레벨은 본인 전용 API가 제공하지 않는 타인 정보 대체용.
     """
     r = session.get(f"{_pd(shard)}/match-details/v1/matches/{mid}",
                     headers=_pd_headers(tokens, ver))
@@ -226,7 +226,7 @@ def fetch_match_player(session, tokens, mid, puuid, shard, ver):
 
 
 def aggregate_stats(entries: list) -> dict:
-    """매치 요약들 → {kd, hs, adr, acs, games}. 라운드 정보가 없으면 빈 dict."""
+    """매치 요약들을 {kd, hs, adr, acs, games}로 집계. 라운드 정보가 없으면 빈 dict."""
     k = d = score = rounds = dmg = head = hits = 0
     for e in entries:
         k += e.get("k") or 0
@@ -243,7 +243,7 @@ def aggregate_stats(entries: list) -> dict:
 
 
 def latest_identity(entries: list):
-    """가장 최근 매치의 카드·칭호·레벨. 없으면 None."""
+    """가장 최근 매치의 카드, 칭호, 레벨. 없으면 None."""
     if not entries:
         return None
     e = max(entries, key=lambda x: x.get("t") or 0)
@@ -251,7 +251,7 @@ def latest_identity(entries: list):
             "lvl": e.get("lvl") or 0}
 
 
-# ---- 매치 캐시 (matchId → 플레이어 요약; 매치는 불변이라 영구) ----
+# ---- 매치 캐시 (matchId별 플레이어 요약; 매치는 불변이라 영구) ----
 
 def _match_cache_path(puuid: str) -> str:
     # v2: 요원 집계용 옛 스키마(k/rounds 없음)와 파일을 분리해 오염을 막는다.
@@ -274,7 +274,7 @@ def save_match_cache(puuid: str, entries: dict) -> None:
 
 
 def resolve_alias(session, access_token, name, tag) -> str:
-    """Riot ID → puuid. 미문서 계정 alias 서비스, Bearer 헤더만 필요."""
+    """Riot ID로 puuid 조회. 미문서 계정 alias 서비스, Bearer 헤더만 필요."""
     r = session.get("https://api.account.riotgames.com/aliases/v1/aliases",
                     params={"gameName": name, "tagLine": tag},
                     headers={"Authorization": f"Bearer {access_token}"})

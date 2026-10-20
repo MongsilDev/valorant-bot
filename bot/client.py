@@ -38,7 +38,7 @@ _TIER_EMOJI_NAMES = {
 
 
 def _tier_icon_urls() -> dict:
-    """이모지명 → 티어 smallIcon URL. 최신 티어 세트 기준.
+    """이모지명별 티어 smallIcon URL. 최신 티어 세트 기준.
 
     역할명 매칭 때문에 언어는 ko-KR 고정. 서브티어 아이콘은 모양이 같아 첫 항목만 쓴다.
     """
@@ -53,7 +53,7 @@ def _tier_icon_urls() -> dict:
 
 
 async def _load_app_emojis(client, icons: dict) -> dict:
-    """이름→아이콘 URL 스펙대로 앱 이모지 마크업 맵을 만든다 (준비 실패 시 "" 폴백)."""
+    """이름과 아이콘 URL 스펙대로 앱 이모지 마크업 맵을 만든다 (준비 실패 시 "" 폴백)."""
     try:
         existing = {em.name: str(em) for em in await client.fetch_application_emojis()}
     except Exception as e:
@@ -109,7 +109,7 @@ def run():
         try:
             tier_urls = await asyncio.to_thread(_tier_icon_urls)
         except Exception as e:
-            log.warning("티어 아이콘 목록 실패(기존 이모지만 재사용): %s", e)
+            log.warning("티어 아이콘 목록 조회 실패(기존 이모지만 재사용): %s", e)
         icons = dict(_CURRENCY_ICONS)
         icons |= {name: tier_urls.get(name, "") for name in _TIER_EMOJI_NAMES.values()}
         emojis = await _load_app_emojis(client, icons)

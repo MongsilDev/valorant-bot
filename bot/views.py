@@ -32,7 +32,7 @@ def _card(description: str, *, title: str | None = None,
 
 
 def _compact_card(name: str, icon: str, desc: str, colour: int | None = None) -> discord.Embed:
-    # 정사각을 우측 썸네일로 두면 이미지가 카드 높이를 지배(실측 108px→78px 절감).
+    # 정사각을 우측 썸네일로 두면 이미지 높이가 카드 높이를 결정(실측 108px에서 78px로 절감).
     e = discord.Embed(description=desc, colour=colour)
     e.set_author(name=name, icon_url=icon or None)
     return e
@@ -150,12 +150,12 @@ class _ExpiringView(discord.ui.View):
 
     @message.setter
     def message(self, m):
-        # followup(웹훅) 메시지의 토큰은 15분에 죽어 그 뒤 편집이 실패한다.
+        # followup(웹훅) 메시지의 토큰은 15분에 만료되어 그 뒤 편집이 실패한다.
         # 봇 토큰으로 편집되는 핸들로 정규화한다(API 왕복 없음).
         self._message = m if m is None else m.channel.get_partial_message(m.id)
 
     async def on_timeout(self):
-        # 만료 후 클릭 시 '상호작용 실패' 대신 회색 버튼으로 보이게.
+        # 만료 후 클릭 시 '상호작용 실패' 대신 비활성 버튼으로 표시.
         for item in self.children:
             item.disabled = True
         if self.message:
@@ -337,7 +337,7 @@ class MapRouletteView(_RouletteView):
     def __init__(self, maps: list):
         super().__init__()
         self.maps = maps
-        self.drawn = set()  # 이 메시지에서 이미 나온 맵
+        self.drawn = set()  # 이 메시지에서 이미 선택된 맵
 
     def _choreograph(self, animate: bool = True):
         # 다 소진되면 리셋하되 직전 맵 연속은 막는다.
@@ -361,7 +361,7 @@ def build_login_view(deadline_unix: int) -> ui.LayoutView:
     view.add_item(ui.Container(
         ui.TextDisplay("## 🔑 로그인\nRiot Mobile 앱으로 아래 QR을 스캔한 뒤 승인해주세요."),
         ui.MediaGallery(discord.MediaGalleryItem(media="attachment://qr.png")),
-        ui.TextDisplay(f"⏳ <t:{deadline_unix}:R> 만료 전 승인"),
+        ui.TextDisplay(f"⏳ <t:{deadline_unix}:R>에 만료됩니다."),
         accent_colour=VALORANT_RED,
     ))
     return view
@@ -374,7 +374,7 @@ SELECT_MAX = 25  # discord.ui.Select 옵션 상한(초과 인원은 제외 UI로
 
 def team_spin_embed() -> discord.Embed:
     # 필드는 _spin_embed가 덧붙인다.
-    return discord.Embed(title="🎲 팀 짜는 중", colour=_SPIN_GREY)
+    return discord.Embed(title="🎲 팀 배정 중", colour=_SPIN_GREY)
 
 
 def resolve_roster(members: list):
@@ -414,7 +414,7 @@ class TeamDraftView(_RouletteView):
     def __init__(self, players: list, meta: dict, guild):
         super().__init__()
         self.players = players       # [(id, weight)], 정확히 10명
-        self.meta = meta             # id -> (표시이름, 티어명)
+        self.meta = meta             # id: (표시이름, 티어명)
         self.weights = dict(players)
         self.guild = guild
         self.attack = []             # 배정된 공격팀 id

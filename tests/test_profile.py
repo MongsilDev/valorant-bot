@@ -48,7 +48,7 @@ def test_current_act_outside_range():
 
 
 def test_canonical_tier_old_episode_offset():
-    # Ep1 세트의 22(불멸 2) → 최신 세트 25, 24(레디언트) → 27
+    # Ep1 세트의 22(불멸 2)는 최신 세트 25, 24(레디언트)는 27
     assert profile.canonical_tier(COMP_SEASONS, TIER_SETS, "act-old", 22) == 25
     assert profile.canonical_tier(COMP_SEASONS, TIER_SETS, "act-old", 24) == 27
     # 최신 세트 시즌은 그대로
@@ -69,13 +69,13 @@ def test_peak_uses_wins_by_tier_and_competitive_tier():
         "act-old": {"CompetitiveTier": 20, "WinsByTier": {"0": 3, "22": 5}},
         "act-cur": {"CompetitiveTier": 24, "WinsByTier": None},
     })
-    # act-old 22 → 25(불멸 2)가 act-cur 24(불멸 1)보다 높다. "0" 키는 무시.
+    # act-old 22를 환산한 25(불멸 2)가 act-cur 24(불멸 1)보다 높다. "0" 키는 무시.
     assert profile.peak_of(mmr, COMP_SEASONS, TIER_SETS) == (25, "act-old")
 
 
 def test_peak_tie_prefers_recent_season():
     mmr = _mmr({
-        "act-old": {"CompetitiveTier": 0, "WinsByTier": {"25": 1}},   # 구세트 25 → 정규화 불가(구세트에 25 없음)
+        "act-old": {"CompetitiveTier": 0, "WinsByTier": {"25": 1}},   # 구세트 25는 정규화 불가(구세트에 25 없음)
         "act-cur": {"CompetitiveTier": 25, "WinsByTier": None},
     })
     assert profile.peak_of(mmr, COMP_SEASONS, TIER_SETS) == (25, "act-cur")
@@ -108,7 +108,7 @@ class _Resp:
 
 
 class _Sess:
-    """URL 부분 문자열 → 응답 매핑 스텁."""
+    """URL 부분 문자열별 응답 매핑 스텁."""
 
     def __init__(self, routes):
         self.routes = routes

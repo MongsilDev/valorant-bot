@@ -11,12 +11,12 @@ log = logging.getLogger("valorant-bot.valapi")
 
 _CACHE_DIR = ".cache"
 DEFAULT_LANG = "ko-KR"
-# /상점은 유저별 스레드로 돌고 캐시는 전 유저 공유다.
+# /상점은 유저별 스레드에서 실행되고 캐시는 전 유저 공유다.
 _CACHE_LOCK = threading.Lock()
 
 _VA_BASE = "https://valorant-api.com/v1"
 # Astra(teamfortuna.xyz): valorant-api와 스키마 호환 무료 API. 신 패치 반영이 더 빨라
-# 신상 출시 직후 valorant-api 미수록 공백을 메우는 2차 소스로만 조회한다.
+# 신상 출시 직후 valorant-api에 아직 없는 항목을 해석하는 2차 소스로만 조회한다.
 # 공식 사용법: API 키 없음, "{AppName}/{Version} (+URL)" 형식 User-Agent 필수. 없으면 403.
 _ASTRA_BASE = "https://astra.teamfortuna.xyz/v1"
 _ASTRA_HEADERS = {"User-Agent": "mongsil-valorant-bot/1.0 (+https://mongsil.dev)"}
@@ -48,7 +48,7 @@ def _atomic_write_json(path: str, obj) -> None:
 
 def parse_skinlevel(data: dict) -> SkinMeta:
     d = data["data"]
-    # displayName이 null이면 SkinMeta(name:str) 검증 실패 → uuid 앞8자리 폴백(데일리 전체 실패 방지).
+    # displayName이 null이면 SkinMeta(name:str) 검증 실패 시 uuid 앞8자리 폴백(데일리 전체 실패 방지).
     return SkinMeta(uuid=d["uuid"], name=d.get("displayName") or d["uuid"][:8],
                     icon=d.get("displayIcon") or "")
 
@@ -61,7 +61,7 @@ def client_version(session) -> str:
     now = time.time()
     if _VERSION_CACHE["v"] and now - _VERSION_CACHE["t"] < _VERSION_TTL:
         return _VERSION_CACHE["v"]
-    # 프로세스 재시작 직후 첫 조회가 네트워크를 타지 않게 파일로도 얹어둔다.
+    # 프로세스 재시작 직후 첫 조회가 네트워크 요청을 하지 않게 파일에도 저장한다.
     p = os.path.join(_CACHE_DIR, "client_version.json")
     try:
         d = json.load(open(p))
@@ -83,11 +83,11 @@ def client_version(session) -> str:
     return v
 
 
-_MAPS_CACHE = {}  # lang -> {"v": maps, "t": time}, 맵 목록도 패치 때만 바뀜 → 버전과 같은 TTL
+_MAPS_CACHE = {}  # lang: {"v": maps, "t": time}, 맵 목록도 패치 때만 바뀌므로 버전과 같은 TTL
 
 
 def cached_maps(lang: str = DEFAULT_LANG):
-    """TTL 유효한 맵 목록 캐시. 미스면 None을 준다(호출부가 세션 생성 전에 히트를 확인할 수 있게)."""
+    """TTL 유효한 맵 목록 캐시. 미스면 None을 반환한다(호출부가 세션 생성 전에 히트를 확인할 수 있게)."""
     c = _MAPS_CACHE.get(lang)
     if c and time.time() - c["t"] < _VERSION_TTL:
         return c["v"]
@@ -127,7 +127,7 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
                            headers=_ASTRA_HEADERS)
         if data is not None:
             log.info("astra 폴백 해석: skinlevels/%s", uuid)
-    # 실패 응답을 캐시하면 영구 오염이라 폴백만 준다.
+    # 실패 응답을 캐시하면 영구 오염이라 폴백만 반환한다.
     if data is None:
         log.warning("스킨 해석 실패(캐시 안 함): %s", uuid)
         return SkinMeta(uuid=uuid, name=uuid[:8], icon="")
@@ -137,7 +137,7 @@ def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
 
 CARD_TYPE_ID = "3f296c07-64c3-494c-923b-fe692a4fa1bd"  # 플레이어 카드 (프로필 아이콘 해석에도 사용)
 
-# ItemTypeID → valorant-api 엔드포인트 (장식/번들 아이템 이름 해석용)
+# ItemTypeID별 valorant-api 엔드포인트 (장식/번들 아이템 이름 해석용)
 _ITEM_ENDPOINTS = {
     "e7c63390-eda7-46e0-bb7a-a6abdacd2433": "weapons/skinlevels",  # 스킨
     "d5f120f8-ff8c-4aac-92ea-f2b5acbe9475": "sprays",              # 스프레이
@@ -170,7 +170,7 @@ def _va_meta(session, path: str, uuid: str, lang: str):
 
 
 def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
-    """이름, 아이콘은 uuid당 불변 → 파일 캐시 (매 /상점 API 호출 방지).
+    """이름, 아이콘은 uuid당 불변이라 파일 캐시 (매 /상점 API 호출 방지).
 
     resolver가 None이면 캐시하지 않는다: 일시 실패(404, 429)의 폴백값이 영구 캐시되는 오염 방지.
     """
@@ -187,7 +187,7 @@ def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
 
 
 def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
-    """장식/번들 아이템 → (이름, 아이콘). 실패 시 (UUID앞8, ""), 캐시 안 함."""
+    """장식/번들 아이템의 (이름, 아이콘). 실패 시 (UUID앞8, ""), 캐시 안 함."""
     def _resolve():
         ep = _ITEM_ENDPOINTS.get(type_id)
         if not ep:
@@ -202,13 +202,13 @@ def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
 
 
 def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG):
-    """번들 → (이름, 아이콘). 실패 시 ("번들", ""), 캐시 안 함."""
+    """번들의 (이름, 아이콘). 실패 시 ("번들", ""), 캐시 안 함."""
     return _cached_meta(session, data_asset_id, lang,
                         lambda: _va_meta(session, "bundles", data_asset_id, lang),
                         ("번들", ""))
 
 
-# ---- 리스트형 메타 (시즌·티어셋): 패치 때만 바뀜 → 버전과 같은 TTL, 파일+메모리 캐시 ----
+# ---- 리스트형 메타 (시즌, 티어셋): 패치 때만 바뀌므로 버전과 같은 TTL, 파일+메모리 캐시 ----
 _TTL_MEMO = {}  # key -> {"v": data, "t": time}
 
 
@@ -252,7 +252,7 @@ def seasons(session) -> list:
 
 
 def competitive_seasons(session) -> list:
-    """시즌 uuid → 티어셋 uuid 매핑 원천. 언어 무관."""
+    """시즌 uuid별 티어셋 uuid 매핑 원천. 언어 무관."""
     return _ttl_list(session, "comp_seasons", f"{_VA_BASE}/seasons/competitive")
 
 
@@ -280,7 +280,7 @@ def title_text(session, uuid: str) -> str:
 
 
 def card_arts(session, uuid: str) -> dict:
-    """플레이어 카드 → {icon(128²), wide(452×128)}. 실패 시 빈값(캐시 안 함)."""
+    """플레이어 카드의 {icon(128²), wide(452×128)}. 실패 시 빈값(캐시 안 함)."""
     if not uuid:
         return {"icon": "", "wide": ""}
     os.makedirs(_CACHE_DIR, exist_ok=True)
@@ -299,17 +299,17 @@ def card_arts(session, uuid: str) -> dict:
     return m
 
 
-# ---- 컨텐츠 티어 (스킨 레벨 UUID → 대표색/이름/아이콘) ----
+# ---- 컨텐츠 티어 (스킨 레벨 UUID별 대표색/이름/아이콘) ----
 # skinlevels 단건엔 티어가 없어, skins의 levels[]+contentTierUuid로 매핑을 만든다.
 
 def build_tier_index(session) -> dict:
-    # 레벨 UUID → {"c": 대표색 int, "n": 티어명(ko), "i": 티어 아이콘 URL}
+    # 레벨 UUID: {"c": 대표색 int, "n": 티어명(ko), "i": 티어 아이콘 URL}
     tiers = session.get("https://valorant-api.com/v1/contenttiers",
                         params={"language": "ko-KR"}).json()["data"]
     meta = {}
     for t in tiers:
         name = (t.get("displayName") or t["devName"]).replace(" 에디션", "")
-        # highlightColor는 "5a9fe233"(RGBA hex) 형태 → 앞 6자리(RGB). 빈값/비hex여도 크래시 금지.
+        # highlightColor는 "5a9fe233"(RGBA hex) 형태라 앞 6자리(RGB). 빈값/비hex여도 크래시 금지.
         hc = (t.get("highlightColor") or "")[:6]
         try:
             color = int(hc, 16)
@@ -356,13 +356,13 @@ def _tier_index(session) -> dict:
 def _tier_rebuild(session) -> dict:
     """미스(신규 패치 스킨) 시 인덱스 재빌드. 쿨다운(_VERSION_TTL)으로 무의미한 반복 방지.
 
-    실패해도 기존 인덱스를 반환: 티어색은 장식 요소라 상점 조회를 죽이면 안 됨.
+    실패해도 기존 인덱스를 반환: 티어색은 장식 요소라 상점 조회를 실패시키면 안 됨.
     """
     global _TIER_MEMO, _TIER_BUILT_AT
     with _CACHE_LOCK:
         if time.time() - _TIER_BUILT_AT < _VERSION_TTL:
             return _TIER_MEMO or {}
-        _TIER_BUILT_AT = time.time()  # 실패해도 쿨다운(연속 미스가 매번 네트워크 타지 않게)
+        _TIER_BUILT_AT = time.time()  # 실패해도 쿨다운(연속 미스가 매번 네트워크 요청을 하지 않게)
         try:
             memo = build_tier_index(session)
         except Exception as e:
@@ -374,7 +374,7 @@ def _tier_rebuild(session) -> dict:
 
 
 def tier_info(session, level_uuid: str):
-    """스킨 레벨 UUID → {"c","n","i"} 또는 None.
+    """스킨 레벨 UUID의 {"c","n","i"} 또는 None.
 
     인덱스에 없는 uuid는 신규 패치 스킨일 수 있어 재빌드 후 한 번 더 조회한다.
     """

@@ -29,7 +29,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
     @tree.error
     async def on_command_error(interaction: discord.Interaction,
                                error: app_commands.AppCommandError):
-        # defer 후 죽으면 사용자에게 '응답 없음'으로 남는다.
+        # defer 후 응답 없이 중단되면 사용자에게 '응답 없음'으로 표시된다.
         log.error("명령 오류(%s): %s", interaction.command and interaction.command.name, error,
                   exc_info=error)
         msg = views.build_text_view("오류가 발생했습니다.\n잠시 후 다시 시도해주세요.")
@@ -100,7 +100,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             if not ident:
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        "`/상점`이나 `/랭크`를 한 번 쓴 유저만 조회할 수 있습니다."),
+                        "`/상점`이나 `/랭크`를 한 번 사용한 유저만 조회할 수 있습니다."),
                     ephemeral=True)
                 return
             kwargs = {"puuid": ident[0], "shard": ident[2]}
@@ -158,7 +158,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         voice = interaction.user.voice
         if not voice or not voice.channel:
             await interaction.response.send_message(
-                view=views.build_text_view("음성채널에 들어가서 사용해주세요."), ephemeral=True)
+                view=views.build_text_view("음성채널에 접속한 뒤 사용해주세요."), ephemeral=True)
             return
         members = [m for m in voice.channel.members if not m.bot]
         if len(members) < teams.ROSTER:
@@ -171,7 +171,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             if len(members) > views.SELECT_MAX:
                 await interaction.response.send_message(
                     view=views.build_text_view(
-                        f"음성채널 인원이 {views.SELECT_MAX}명을 넘으면 팀을 짤 수 없습니다."
+                        f"음성채널 인원이 {views.SELECT_MAX}명을 넘으면 팀을 배정할 수 없습니다."
                         "\n인원을 줄이고 다시 시도해주세요."),
                     ephemeral=True)
                 return
@@ -233,7 +233,7 @@ def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView
 
     btn.callback = on_login
     status = ("상태: **세션 만료**\n다시 로그인해주세요." if expired
-              else "상태: **미연동**\n로그인하면 `/상점`과 `/랭크`를 쓸 수 있습니다.")
+              else "상태: **미연동**\n로그인하면 `/상점`과 `/랭크`를 사용할 수 있습니다.")
     view = _account_view(discord.ui.TextDisplay(
         f"## 👤 계정\n{status}\n\n"
         "⚠️ 비공식 툴입니다.\n본인 계정만 자기 책임하에 사용해주세요."), btn)
@@ -306,7 +306,7 @@ async def _do_login(interaction: discord.Interaction, db):
                                    ident["riot_id"], ident["shard"])
         log.info("QR 로그인 완료: user=%s", interaction.user.id)
         await interaction.edit_original_response(
-            view=views.build_text_view("✅ 로그인했습니다.\n이제 `/상점`과 `/랭크`를 쓸 수 있습니다."),
+            view=views.build_text_view("✅ 로그인했습니다.\n이제 `/상점`과 `/랭크`를 사용할 수 있습니다."),
             attachments=[])
     except Exception:
         log.exception("QR 로그인 실패: user=%s", interaction.user.id)

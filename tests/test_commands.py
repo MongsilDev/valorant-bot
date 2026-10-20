@@ -4,7 +4,7 @@ from bot import commands as cmds
 from bot import views
 
 
-# 명령이 붙인 앵커가 봇 토큰으로 편집되는 핸들인지 검증한다.
+# 명령이 저장한 앵커가 봇 토큰으로 편집되는 핸들인지 검증한다.
 # followup(웹훅) 앵커로 되돌아가면 만료 시 버튼 비활성화가 15분 뒤 실패한다.
 
 class _Partial:
@@ -18,7 +18,7 @@ class _Channel:
 
 
 class _Webhook:
-    """followup.send가 주는 WebhookMessage 흉내: 토큰이 15분에 죽는 앵커."""
+    """followup.send가 반환하는 WebhookMessage 흉내: 토큰이 15분에 만료되는 앵커."""
     id = 42
     channel = _Channel()
 
@@ -223,7 +223,7 @@ def test_rank_mention_before_backfill():
     it = _RankInteraction()
     db = _RankDB(linked=(7, 8))  # 연동은 됐지만 identity 백필 전
     asyncio.run(_rank_cmd(db)(it, 대상=_Member(8)))
-    assert "한 번 쓴 유저만 조회할 수 있습니다" in it.response.sent[0][0]
+    assert "한 번 사용한 유저만 조회할 수 있습니다" in it.response.sent[0][0]
 
 
 def test_rank_nickname_format():

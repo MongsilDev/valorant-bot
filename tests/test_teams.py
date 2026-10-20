@@ -10,7 +10,7 @@ def test_tier_of_picks_highest():
 
 
 def test_tier_of_none_when_no_tier_role():
-    # 티어 역할이 하나도 없으면 None(→ 호출부에서 리젝).
+    # 티어 역할이 하나도 없으면 None(호출부에서 리젝).
     assert teams.tier_of(["발로봇", "@everyone"]) is None
 
 
@@ -22,7 +22,7 @@ def test_balance_splits_into_two_teams_of_five():
 
 
 def test_balance_achieves_zero_diff_when_possible():
-    # 좌우 대칭 가중치 → 완전 균형(차이 0) 분할이 존재.
+    # 좌우 대칭 가중치라 완전 균형(차이 0) 분할이 존재.
     weights = [9, 9, 1, 1, 5, 5, 3, 3, 7, 7]
     players = list(enumerate(weights))
     a, b = teams.balance(players, rng=random.Random(0))
@@ -45,7 +45,7 @@ def test_balance_is_minimal_over_all_splits():
 
 
 def test_balance_reroll_excludes_previous_split():
-    # 전원 동일 가중치 → 최소차 후보가 많음. 직전 조합은 재배정에서 제외.
+    # 전원 동일 가중치라 최소차 후보가 많음. 직전 조합은 재배정에서 제외.
     players = [(i, 5) for i in range(10)]
     a, _ = teams.balance(players, rng=random.Random(2))
     prev = frozenset(a)
@@ -54,7 +54,7 @@ def test_balance_reroll_excludes_previous_split():
 
 
 def test_balance_reroll_never_repeats_even_when_unique_minimum():
-    # 가중치가 2의 거듭제곱 → 모든 분할의 티어합 차가 서로 달라 최소차 분할이 유일.
+    # 가중치가 2의 거듭제곱이라 모든 분할의 티어합 차가 서로 달라 최소차 분할이 유일.
     # 직전 조합이 유일한 최소차여도 그대로 반환하지 않는다(반복 회피가 밸런스보다 우선).
     players = list(enumerate([1, 2, 4, 8, 16, 32, 64, 128, 256, 512]))
     a, _ = teams.balance(players, rng=random.Random(0))
@@ -65,7 +65,7 @@ def test_balance_reroll_never_repeats_even_when_unique_minimum():
 
 
 def test_balance_reroll_minimizes_repeated_teammates():
-    # 전원 동일 가중치(모든 분할이 최소차) → 직전 side와 2~3명만 겹치는 분할만 나와야 한다.
+    # 전원 동일 가중치(모든 분할이 최소차)이면 직전 side와 2~3명만 겹치는 분할만 반환되어야 한다.
     # (겹침 2~3명 = 같은 팀을 또 하는 팀메이트 쌍 최소)
     players = [(i, 5) for i in range(10)]
     a, _ = teams.balance(players, rng=random.Random(0))

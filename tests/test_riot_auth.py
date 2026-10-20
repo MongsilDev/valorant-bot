@@ -61,26 +61,26 @@ def test_fetch_shard_from_token_region():
 
 
 def test_fetch_shard_falls_back_to_pas_when_region_missing():
-    # dat.r 없음(cluster만) → PAS affinity.live 사용. (Kadabra 계정 재현: c=ap1, PAS live=ap)
+    # dat.r 없음(cluster만): PAS affinity.live 사용. (Kadabra 계정 재현: c=ap1, PAS live=ap)
     access = _jwt({"dat": {"c": "ap1"}})
     assert fetch_shard(_ShardSess(pas_region="ap"), access, "idtok") == "ap"
 
 
 def test_fetch_shard_cluster_fallback_when_pas_fails():
-    # dat.r 없고 PAS 실패(500) → cluster 접미사로 추론 (ap1 → ap). na 무조건 폴백 회귀 방지.
+    # dat.r 없고 PAS 실패(500): cluster 접미사로 추론 (ap1에서 ap). na 무조건 폴백 회귀 방지.
     access = _jwt({"dat": {"c": "ap1"}})
     assert fetch_shard(_ShardSess(pas_region=None), access, "idtok") == "ap"
 
 
 def test_fetch_shard_maps_jp1_to_ap():
-    # pd.jp1 호스트 없음. region 자리에 온 cluster도 유효 shard로 정규화
+    # pd.jp1 호스트 없음. region 값으로 받은 cluster도 유효 shard로 정규화
     assert fetch_shard(_ShardSess(), _jwt({"dat": {"r": "jp1"}}), "idtok") == "ap"
     access = _jwt({"dat": {"c": "jp1"}})
     assert fetch_shard(_ShardSess(pas_region="jp1"), access, "idtok") == "ap"
 
 
 def test_fetch_shard_unknown_region_falls_through():
-    # 모르는 region은 버리고 PAS, cluster 순으로 폴백
+    # 알 수 없는 region은 무시하고 PAS, cluster 순으로 폴백
     access = _jwt({"dat": {"r": "zz9", "c": "kr1"}})
     assert fetch_shard(_ShardSess(pas_region="zz"), access, "idtok") == "kr"
 
@@ -122,5 +122,5 @@ def test_reauth_returns_rotated_cookies():
 
     t = reauth(_S(), [{"name": "ssid", "value": "OLD", "domain": "auth.riotgames.com"}])
     assert t.access_token == "AT" and t.id_token == "IDT"
-    # 옛 값이 아니라 회전된 값이 실려온다
+    # 옛 값이 아니라 회전된 값이 포함된다
     assert [c["value"] for c in t.cookies if c["name"] == "ssid"] == ["NEW"]

@@ -9,7 +9,7 @@ from src import riot_auth
 
 
 class StoreDB:
-    """discord_user_id → Fernet 암호화된 인증 쿠키 저장.
+    """discord_user_id별 Fernet 암호화된 인증 쿠키 저장.
 
     값은 [{name,value,domain}] JSON. ssid 단독 문자열이 든 행도 읽히며,
     다음 저장 때 JSON으로 승격된다.
@@ -83,7 +83,7 @@ class StoreDB:
         return data, row[0]
 
     async def save_identity(self, uid: int, puuid: str, riot_id: str, shard: str):
-        """본인 조회/로그인 성공 시 백필. puuid 없으면 무시(불완전 데이터로 덮지 않는다)."""
+        """본인 조회/로그인 성공 시 백필. puuid 없으면 무시(불완전 데이터로 덮어쓰지 않는다)."""
         if not puuid:
             return
         async with aiosqlite.connect(self._path) as db:

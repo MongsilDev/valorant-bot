@@ -127,7 +127,7 @@ def test_atomic_write_json_roundtrip_and_replace(tmp_path):
 
 
 def test_resolve_item_falls_back_when_no_display_name(tmp_path, monkeypatch):
-    # displayName이 None인 200 응답 → 이름 미스로 취급 → item_id[:8] 폴백(None 이름 캐시 방지).
+    # displayName이 None인 200 응답은 이름 미스로 취급해 item_id[:8] 폴백(None 이름 캐시 방지).
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _FakeSession({"data": {"displayName": None, "displayIcon": "http://x/i.png"}})
     name, icon = valapi.resolve_item(
@@ -221,7 +221,7 @@ def test_standard_maps_filters_and_caches():
 
 
 def test_tier_info_rebuilds_on_miss(tmp_path, monkeypatch):
-    # 인덱스에 없는 uuid(신규 패치 스킨) → 쿨다운 지났으면 재빌드 후 재조회.
+    # 인덱스에 없는 uuid(신규 패치 스킨)는 쿨다운 지났으면 재빌드 후 재조회.
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     calls = {"n": 0}
 
@@ -233,9 +233,9 @@ def test_tier_info_rebuilds_on_miss(tmp_path, monkeypatch):
     valapi._TIER_MEMO = {"L1": {"c": 1, "n": "a", "i": ""}}
     valapi._TIER_BUILT_AT = 0.0  # 쿨다운 경과 상태
     try:
-        assert valapi.tier_info(None, "L2") == {"c": 2, "n": "b", "i": ""}  # 미스 → 재빌드로 발견
+        assert valapi.tier_info(None, "L2") == {"c": 2, "n": "b", "i": ""}  # 미스 시 재빌드로 발견
         assert calls["n"] == 1
-        assert valapi.tier_info(None, "L3") is None  # 쿨다운 내 재미스는 재빌드 안 탐
+        assert valapi.tier_info(None, "L3") is None  # 쿨다운 내 재미스는 재빌드 안 함
         assert calls["n"] == 1
     finally:
         valapi._TIER_MEMO = None
@@ -250,7 +250,7 @@ def test_ttl_list_cached(tmp_path, monkeypatch):
         assert valapi.tier_sets(sess) == [{"uuid": "set-1", "tiers": []}]
         assert valapi.tier_sets(sess) == [{"uuid": "set-1", "tiers": []}]
         assert len(sess.calls) == 1  # 두 번째는 캐시
-        # 프로세스 재시작(메모 초기화) 후에도 TTL 안이면 파일 캐시로 네트워크 안 탐.
+        # 프로세스 재시작(메모 초기화) 후에도 TTL 안이면 파일 캐시로 네트워크 요청 없음.
         valapi._TTL_MEMO.clear()
         assert valapi.tier_sets(sess) == [{"uuid": "set-1", "tiers": []}]
         assert len(sess.calls) == 1
@@ -317,8 +317,8 @@ def test_client_version_is_cached(tmp_path, monkeypatch):
     s = _S()
     assert valapi.client_version(s) == "1.2.3"
     assert valapi.client_version(s) == "1.2.3"
-    assert calls["n"] == 1  # 두 번째 호출은 네트워크 안 탐(캐시)
-    # 프로세스 재시작(메모 초기화) 후에도 TTL 안이면 파일 캐시로 네트워크 안 탐.
+    assert calls["n"] == 1  # 두 번째 호출은 네트워크 요청 없음(캐시)
+    # 프로세스 재시작(메모 초기화) 후에도 TTL 안이면 파일 캐시로 네트워크 요청 없음.
     valapi._VERSION_CACHE["v"] = None
     valapi._VERSION_CACHE["t"] = 0.0
     assert valapi.client_version(s) == "1.2.3"

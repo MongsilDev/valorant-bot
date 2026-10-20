@@ -94,7 +94,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
     assert b.reset_unix == 11820       # 1000+10800
     assert res.accessory_reset == 15420  # 1000+14400
     assert len({res.reset_unix, res.night_reset, b.reset_unix, res.accessory_reset}) == 4
-    # 재인증으로 회전된 쿠키가 재저장용으로 결과에 실려온다
+    # 재인증으로 회전된 쿠키가 재저장용으로 결과에 포함된다
     assert res.cookies[0]["value"] == "ROT"
 
 
@@ -299,7 +299,7 @@ def test_fetch_profile_nickname_probes_shard(monkeypatch):
     assert r.puuid == "OTHER" and r.shard == "ap"   # kr 실패 후 ap에서 확보
     assert counters["level"] == 0                   # account-xp는 본인 전용이라 미호출
     assert r.level == 33                            # 타인 레벨은 최근 매치에서
-    assert r.card_icon == "icon-mcard" and r.title == "타이틀"  # 카드·칭호도 동일
+    assert r.card_icon == "icon-mcard" and r.title == "타이틀"  # 카드와 칭호도 동일
     assert r.stats["games"] == 2                    # 스탯은 타인도 동일 집계
     assert r.riot_id == "남#KR1"
     assert r.cookies and r.cookies[0]["value"] == "ROT"  # 명령자 쿠키 회전은 유지
@@ -365,7 +365,7 @@ def test_exchange_returns_identity(monkeypatch):
 
 
 def test_riot_logout_swallows_errors(monkeypatch):
-    # 서버측 로그아웃은 best-effort: 실패해도 예외가 밖으로 새지 않는다.
+    # 서버측 로그아웃은 best-effort: 실패해도 예외가 호출부로 전파되지 않는다.
     class _S:
         cookies = None
 
@@ -426,7 +426,7 @@ def _core_stubs(monkeypatch):
 
 
 def test_optional_store_failure_keeps_daily(monkeypatch):
-    # 지갑/야시장 등 선택 상점이 터져도 핵심 daily는 그대로 반환되어야 한다(부분 성공).
+    # 지갑/야시장 등 선택 상점이 실패해도 핵심 daily는 그대로 반환되어야 한다(부분 성공).
     _core_stubs(monkeypatch)
 
     def _boom(*a, **k):
@@ -533,7 +533,7 @@ def test_token_cache_skips_reauth_within_ttl(monkeypatch):
     try:
         r1 = asyncio.run(session.fetch_store([{"name": "ssid", "value": "S1"}]))
         assert counters["reauth"] == 1
-        # 다음 조회는 DB에 재저장된 회전 쿠키로 온다 → 캐시 히트로 재인증 생략.
+        # 다음 조회는 DB에 재저장된 회전 쿠키를 사용하므로 캐시 히트로 재인증 생략.
         r2 = asyncio.run(session.fetch_store(r1.cookies))
         assert counters["reauth"] == 1
         assert r2.cookies == []  # 캐시 경로는 쿠키 회전이 없어 재저장도 생략된다
@@ -569,7 +569,7 @@ def test_token_cache_falls_back_to_full_auth_on_failure(monkeypatch):
             raise RuntimeError("401")
 
         monkeypatch.setattr(session.store, "fetch_storefront", _boom)
-        # 캐시 경로 실패 → 캐시 버리고 전체 재인증으로 재시도(그쪽도 실패면 StoreError).
+        # 캐시 경로 실패 시 캐시를 삭제하고 전체 재인증으로 재시도(그쪽도 실패면 StoreError).
         with pytest.raises(session.StoreError):
             asyncio.run(session.fetch_store(r1.cookies))
         assert counters["reauth"] == 2
