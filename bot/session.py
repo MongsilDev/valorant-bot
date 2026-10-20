@@ -22,7 +22,7 @@ class SessionExpired(Exception):
 
 
 class StoreError(Exception):
-    """세션 만료가 아닌 실패. 상점과 계정 조회, 토큰 교환이 함께 쓴다.
+    """세션 만료가 아닌 실패. 상점, 계정, 프로필 조회와 토큰 교환이 함께 쓴다.
 
     user_message: 사용자에게 그대로 보여줄 안내문. 비어 있으면 기술 오류.
     """
@@ -139,7 +139,7 @@ def _reset_ts(rem: int) -> int:
 
 
 def _reauth(s, cookies):
-    """쿠키 재인증 결과 TokenSet(access_token, id_token, 회전된 cookies). 실패는 곧 재로그인 필요."""
+    """쿠키 재인증 결과 TokenSet(access_token, id_token, 회전된 cookies). ValueError는 재로그인 필요(SessionExpired), 그 밖의 실패는 StoreError."""
     try:
         return riot_auth.reauth(s, cookies)
     except ValueError as e:

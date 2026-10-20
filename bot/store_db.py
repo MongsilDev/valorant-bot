@@ -83,7 +83,7 @@ class StoreDB:
         return data, row[0]
 
     async def save_identity(self, uid: int, puuid: str, riot_id: str, shard: str):
-        """본인 조회/로그인 성공 시 백필. puuid 없으면 무시(불완전 데이터로 덮어쓰지 않는다)."""
+        """본인 조회/로그인 성공 시 백필과 멘션 대상 shard 교정. puuid 없으면 무시(불완전 데이터로 덮어쓰지 않는다)."""
         if not puuid:
             return
         async with aiosqlite.connect(self._path) as db:

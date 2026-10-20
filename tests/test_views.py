@@ -199,7 +199,7 @@ def test_login_view_references_attachment():
 
 
 def test_team_result_embed_lists_both_teams_with_tier():
-    # 배정 결과 카드: 공/수 필드에 멤버 이름 + 티어(괄호). 티어합 등 숫자는 노출 안 함.
+    # 배정 결과 카드: 공/수 필드에 티어 + 멤버 멘션. 티어합 등 숫자는 노출 안 함.
     players = [(i, 5) for i in range(10)]
     meta = {i: (f"P{i}", "골드") for i in range(10)}
     v = views.TeamDraftView(players, meta, guild=None)
