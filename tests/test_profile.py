@@ -75,7 +75,7 @@ def test_peak_uses_wins_by_tier_and_competitive_tier():
 
 def test_peak_tie_prefers_recent_season():
     mmr = _mmr({
-        "act-old": {"CompetitiveTier": 0, "WinsByTier": {"25": 1}},   # 구세트 25는 정규화 불가(구세트에 25 없음)
+        "act-old": {"CompetitiveTier": 0, "WinsByTier": {"22": 1}},   # 구세트 22와 최신 세트 25는 둘 다 불멸 2
         "act-cur": {"CompetitiveTier": 25, "WinsByTier": None},
     })
     assert profile.peak_of(mmr, COMP_SEASONS, TIER_SETS) == (25, "act-cur")
