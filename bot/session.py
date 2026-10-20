@@ -275,11 +275,12 @@ def _drop_auth(cookies) -> None:
         _TOKEN_CACHE.pop(_cookie_ssid(cookies), None)
 
 
-def _fetch_store_sync(cookies) -> StoreResult:
+def _with_auth(cookies, body):
+    """캐시 토큰으로 body(ctx)를 실행하고, 실패하면 전체 재인증 뒤 한 번 더 실행."""
     ctx = _cached_auth(cookies)
     if ctx is not None:
         try:
-            return _fetch_store_body(ctx)
+            return body(ctx)
         except Exception as e:
             # 캐시 토큰의 만료/거절 여부는 전체 재인증 경로가 다시 판정한다.
             log.warning("캐시 토큰 경로 실패, 재인증으로 재시도: %s", e)
@@ -290,7 +291,11 @@ def _fetch_store_sync(cookies) -> StoreResult:
     finally:
         s.close()
     _cache_auth(ctx, cookies)
-    return _fetch_store_body(ctx)
+    return body(ctx)
+
+
+def _fetch_store_sync(cookies) -> StoreResult:
+    return _with_auth(cookies, _fetch_store_body)
 
 
 def _authenticate(s, cookies) -> _AuthCtx:
@@ -563,15 +568,10 @@ def _collect_matches(ts, ctx, target, shard) -> list:
 
 
 def _fetch_profile_sync(cookies, puuid="", shard="", riot_name="") -> ProfileResult:
-    ctx = _cached_auth(cookies)
-    if ctx is None:
-        s = new_session()
-        try:
-            ctx = _authenticate(s, cookies)
-        finally:
-            s.close()
-        _cache_auth(ctx, cookies)
+    return _with_auth(cookies, lambda ctx: _fetch_profile_body(ctx, puuid, shard, riot_name))
 
+
+def _fetch_profile_body(ctx: _AuthCtx, puuid, shard, riot_name) -> ProfileResult:
     target, target_shard, is_self = _resolve_target(ctx, puuid, shard, riot_name)
     hit = _cached_profile(target)
     if hit is not None:

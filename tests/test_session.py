@@ -579,6 +579,69 @@ def test_token_cache_falls_back_to_full_auth_on_failure(monkeypatch):
         session._TOKEN_CACHE.clear()
 
 
+def _profile_cached_token_env(monkeypatch, reauth_after):
+    """캐시 토큰 준비 스텁. 재인증 전까지 모든 shard의 MMR 조회 실패."""
+    counters = {"mmr": 0, "level": 0}
+    _profile_env(monkeypatch, counters)
+    r1 = asyncio.run(session.fetch_profile([{"name": "ssid", "value": "S"}]))
+    assert "ROT" in session._TOKEN_CACHE
+    session._PROFILE_CACHE.clear()  # 프로필 캐시 히트로 조회가 생략되지 않게
+
+    state = {"reauth": 0, "token_ok": False}
+
+    def _mmr(s, t, puuid, shard, ver):
+        if not state["token_ok"]:
+            raise RuntimeError("401")
+        return MMR
+
+    def _reauth(s, cookies):
+        state["reauth"] += 1
+        return reauth_after(state)
+
+    monkeypatch.setattr(session.profile, "fetch_mmr", _mmr)
+    monkeypatch.setattr(session.riot_auth, "reauth", _reauth)
+    return r1, state
+
+
+def test_fetch_profile_cached_token_failure_falls_back_to_reauth(monkeypatch):
+    from src.models import TokenSet
+
+    def _ok(state):
+        state["token_ok"] = True
+        return TokenSet(access_token="AT2",
+                        cookies=[{"name": "ssid", "value": "ROT2", "domain": "d"}])
+
+    try:
+        r1, state = _profile_cached_token_env(monkeypatch, _ok)
+        r2 = asyncio.run(session.fetch_profile(r1.cookies))
+        assert state["reauth"] == 1
+        assert r2.tier == 24 and r2.shard == "kr"
+        assert r2.cookies and r2.cookies[0]["value"] == "ROT2"  # 재인증으로 회전된 쿠키 재저장용
+        assert "ROT" not in session._TOKEN_CACHE and "ROT2" in session._TOKEN_CACHE
+    finally:
+        session._TOKEN_CACHE.clear()
+        session._PROFILE_CACHE.clear()
+
+
+@pytest.mark.parametrize("exc, expected", [
+    (ValueError("expired"), session.SessionExpired),
+    (RuntimeError("network"), session.StoreError),
+])
+def test_fetch_profile_cached_token_failure_reauth_fails(monkeypatch, exc, expected):
+    def _fail(state):
+        raise exc
+
+    try:
+        r1, state = _profile_cached_token_env(monkeypatch, _fail)
+        with pytest.raises(expected):
+            asyncio.run(session.fetch_profile(r1.cookies))
+        assert state["reauth"] == 1
+        assert "ROT" not in session._TOKEN_CACHE  # 실패한 캐시 토큰은 삭제
+    finally:
+        session._TOKEN_CACHE.clear()
+        session._PROFILE_CACHE.clear()
+
+
 def test_probe_skips_bad_hint_and_survives_connect_error(monkeypatch):
     # 저장 shard jp1, 첫 후보 접속 오류여도 다음 shard에서 확보
     counters = {"mmr": 0, "level": 0}
