@@ -140,12 +140,12 @@ def test_map_roulette_spin(monkeypatch):
     assert len(edits) == 3                       # 룰렛 프레임 2(맵 2개) + 결과 1
     assert all(e["view"] is None for e in edits[:-1])  # 연출 중 버튼 숨김
     frame = edits[0]["embed"]
-    assert frame.title == "🎰 추첨 중"            # 연출 인지용 고정 제목
+    assert frame.title == "추첨 중"            # 연출 인지용 고정 제목
     assert frame.description.startswith("**")     # 후보 맵 이름
     assert frame.image.url in ("http://i/a", "http://i/s")  # 프레임에도 이미지
     final = edits[-1]
     assert final["view"] is v                    # 결과에 다시 뽑기 버튼 복원
-    assert final["embed"].title.startswith("🎲 ")
+    assert final["embed"].title in ("어센트", "서밋")
     assert final["embed"].image.url in ("http://i/a", "http://i/s")  # 와이드 배너
     assert [c.label for c in v.children] == ["다시 뽑기"]
     # 재추첨: 이미 선택된 맵은 후보에서 제외, 맵 2개면 반드시 다른 맵.

@@ -29,6 +29,8 @@ cp .env.example .env
 python main_bot.py
 ```
 
+`/팀추첨`을 쓰려면 Discord Developer Portal의 Bot 설정에서 Server Members Intent를 켜야 합니다.
+
 ## 설정
 
 | 키 | 설명 |

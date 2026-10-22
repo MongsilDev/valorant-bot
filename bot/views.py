@@ -275,7 +275,7 @@ _SPIN_GREY = 0x2F3136
 
 
 def map_spin_embed(m: dict | None = None) -> discord.Embed:
-    e = discord.Embed(title="🎰 추첨 중", colour=_SPIN_GREY)
+    e = discord.Embed(title="추첨 중", colour=_SPIN_GREY)
     if m:
         e.description = f"**{m['name']}**"
         if m.get("icon"):
@@ -284,7 +284,7 @@ def map_spin_embed(m: dict | None = None) -> discord.Embed:
 
 
 def map_result_embed(m: dict) -> discord.Embed:
-    e = discord.Embed(title=f"🎲 {m['name']}", colour=VALORANT_RED)
+    e = discord.Embed(title=m["name"], colour=VALORANT_RED)
     if m.get("icon"):
         e.set_image(url=m["icon"])
     return e
@@ -351,7 +351,7 @@ class MapRouletteView(_RouletteView):
         self.drawn.add(pick["name"])
         return frames, map_result_embed(pick)
 
-    @discord.ui.button(label="다시 뽑기", emoji="🎲", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="다시 뽑기", style=discord.ButtonStyle.secondary)
     async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._respin(interaction)
 
@@ -359,9 +359,9 @@ class MapRouletteView(_RouletteView):
 def build_login_view(deadline_unix: int) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
     view.add_item(ui.Container(
-        ui.TextDisplay("## 🔑 로그인\nRiot Mobile 앱으로 아래 QR을 스캔한 뒤 승인해주세요."),
+        ui.TextDisplay("## 로그인\nRiot Mobile 앱으로 아래 QR을 스캔한 뒤 승인해주세요."),
         ui.MediaGallery(discord.MediaGalleryItem(media="attachment://qr.png")),
-        ui.TextDisplay(f"⏳ <t:{deadline_unix}:R>에 만료됩니다."),
+        ui.TextDisplay(f"<t:{deadline_unix}:R>에 만료됩니다."),
         accent_colour=VALORANT_RED,
     ))
     return view
@@ -374,7 +374,7 @@ SELECT_MAX = 25  # discord.ui.Select 옵션 상한(초과 인원은 제외 UI로
 
 def team_spin_embed() -> discord.Embed:
     # 필드는 _spin_embed가 덧붙인다.
-    return discord.Embed(title="🎲 팀 배정 중", colour=_SPIN_GREY)
+    return discord.Embed(title="팀 배정 중", colour=_SPIN_GREY)
 
 
 def resolve_roster(members: list):
@@ -436,7 +436,7 @@ class TeamDraftView(_RouletteView):
         return e
 
     def _result_embed(self) -> discord.Embed:
-        e = discord.Embed(title="⚔️ 내전 팀 배정", colour=VALORANT_RED)
+        e = discord.Embed(title="내전 팀 배정", colour=VALORANT_RED)
         e.add_field(name="🔴 공격팀", value=self._team_lines(self.attack), inline=True)
         e.add_field(name="🔵 수비팀", value=self._team_lines(self.defense), inline=True)
         return e
@@ -453,11 +453,11 @@ class TeamDraftView(_RouletteView):
             frames.append(self._spin_embed(ids[:teams.TEAM_SIZE], ids[teams.TEAM_SIZE:]))
         return frames, self._result_embed()
 
-    @discord.ui.button(label="다시 배정", emoji="🎲", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="다시 배정", style=discord.ButtonStyle.secondary)
     async def reroll(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self._respin(interaction)
 
-    @discord.ui.button(label="통화방 이동", emoji="🔀", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="통화방 이동", style=discord.ButtonStyle.success)
     async def move(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
         # followup 앵커는 15분 만료라 버튼 클릭 메시지로 재앵커.
@@ -508,7 +508,7 @@ class TeamPickView(ExpiringLayout):
         self.sel = ui.Select(placeholder="제외할 유저 선택",
                              min_values=0, max_values=len(opts), options=opts)
         self.sel.callback = self._on_select
-        start = ui.Button(label="배정 시작", emoji="⚔️", style=discord.ButtonStyle.primary)
+        start = ui.Button(label="배정 시작", style=discord.ButtonStyle.primary)
         start.callback = self._on_start
         self.body = ui.TextDisplay(self._body_text())
         self.add_item(ui.Container(
@@ -517,7 +517,7 @@ class TeamPickView(ExpiringLayout):
 
     def _body_text(self) -> str:
         remain = len(self.members) - len(self.excluded)
-        return (f"## ⚔️ 인원 정리\n음성채널 {len(self.members)}명, 제외 {len(self.excluded)}명,"
+        return (f"## 인원 정리\n음성채널 {len(self.members)}명, 제외 {len(self.excluded)}명,"
                 f" 대상 {remain} / {teams.ROSTER}명")
 
     async def _on_select(self, interaction: discord.Interaction):
@@ -543,7 +543,7 @@ class TeamPickView(ExpiringLayout):
         try:
             message = await interaction.channel.send(embed=team_spin_embed())
             await interaction.response.edit_message(
-                view=build_text_view("✅ 팀 배정을 시작했습니다."))
+                view=build_text_view("팀 배정을 시작했습니다."))
             self.stop()  # stop 뒤에는 on_timeout 미발화
             await launch_draft(message, players, meta, interaction.guild)
         except Exception:

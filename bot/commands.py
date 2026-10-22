@@ -45,7 +45,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
     async def account(interaction: discord.Interaction):
         await _send_account(interaction, db)
 
-    @tree.command(name="상점", description="오늘의 VALORANT 상점 조회")
+    @tree.command(name="상점", description="VALORANT 상점 조회")
     async def shop(interaction: discord.Interaction):
         uid = interaction.user.id
         if not await db.exists(uid):
@@ -137,7 +137,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             await db.save_identity(대상.id, ident[0], ident[1], result.shard)
         await interaction.followup.send(embeds=views.profile_embeds(result))
 
-    @tree.command(name="맵추첨", description="발로란트 맵 랜덤 추첨")
+    @tree.command(name="맵추첨", description="VALORANT 맵 추첨")
     async def map_roulette(interaction: discord.Interaction):
         await interaction.response.defer()
         maps = await session.fetch_maps()
@@ -149,7 +149,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         view.message = await interaction.followup.send(embed=views.map_spin_embed())
         await view.spin()
 
-    @tree.command(name="팀추첨", description="음성채널 인원으로 5대5 내전 팀 밸런스 배정")
+    @tree.command(name="팀추첨", description="음성채널 인원 5대5 내전 팀 배정")
     async def team_draft(interaction: discord.Interaction):
         if interaction.guild is None:
             await interaction.response.send_message(
@@ -164,7 +164,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         if len(members) < teams.ROSTER:
             await interaction.response.send_message(
                 view=views.build_text_view(
-                    f"5대5 내전은 {teams.ROSTER}명이 필요합니다.\n지금 {len(members)}명입니다."),
+                    f"음성채널에 {teams.ROSTER}명이 모인 뒤 다시 사용해주세요.\n지금 {len(members)}명입니다."),
                 ephemeral=True)
             return
         if len(members) > teams.ROSTER:
@@ -225,7 +225,7 @@ def _account_view(body, btn: discord.ui.Button) -> views.ExpiringLayout:
 
 
 def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView:
-    btn = discord.ui.Button(label="로그인", emoji="🔑", style=discord.ButtonStyle.primary)
+    btn = discord.ui.Button(label="로그인", style=discord.ButtonStyle.primary)
 
     async def on_login(interaction: discord.Interaction):
         view.stop()  # stop 뒤에는 on_timeout 미발화
@@ -233,15 +233,15 @@ def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView
 
     btn.callback = on_login
     status = ("상태: **세션 만료**\n다시 로그인해주세요." if expired
-              else "상태: **미연동**\n로그인하면 `/상점`과 `/랭크`를 사용할 수 있습니다.")
+              else "상태: **미연동**")
     view = _account_view(discord.ui.TextDisplay(
-        f"## 👤 계정\n{status}\n\n"
-        "⚠️ 비공식 툴입니다.\n본인 계정만 자기 책임하에 사용해주세요."), btn)
+        f"## 계정\n{status}\n\n"
+        "비공식 도구입니다.\n본인 계정에만 본인 책임으로 사용해주세요."), btn)
     return view
 
 
 def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
-    btn = discord.ui.Button(label="로그아웃", emoji="🚪", style=discord.ButtonStyle.danger)
+    btn = discord.ui.Button(label="로그아웃", style=discord.ButtonStyle.danger)
 
     async def on_logout(interaction: discord.Interaction):
         view.stop()
@@ -255,7 +255,7 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
 
     btn.callback = on_logout
     who = info.riot_id or "연동됨"
-    lines = ["## 👤 계정", f"**{who}**"]
+    lines = ["## 계정", f"**{who}**"]
     if info.shard:
         lines.append(f"서버 {info.shard.upper()}")
     if updated:
@@ -295,7 +295,7 @@ async def _do_login(interaction: discord.Interaction, db):
         if not token:
             log.info("QR 로그인 만료: user=%s", interaction.user.id)
             await interaction.edit_original_response(
-                view=views.build_text_view("❌ QR 승인 시간이 지났습니다.\n`/계정`에서 다시 시도해주세요."),
+                view=views.build_text_view("QR 승인 시간이 지났습니다.\n`/계정`에서 다시 시도해주세요."),
                 attachments=[])
             return
 
@@ -306,14 +306,14 @@ async def _do_login(interaction: discord.Interaction, db):
                                    ident["riot_id"], ident["shard"])
         log.info("QR 로그인 완료: user=%s", interaction.user.id)
         await interaction.edit_original_response(
-            view=views.build_text_view("✅ 로그인했습니다.\n이제 `/상점`과 `/랭크`를 사용할 수 있습니다."),
+            view=views.build_text_view("로그인했습니다.\n이제 `/상점`과 `/랭크`를 사용할 수 있습니다."),
             attachments=[])
     except Exception:
         log.exception("QR 로그인 실패: user=%s", interaction.user.id)
         try:
             await interaction.edit_original_response(
                 view=views.build_text_view(
-                    "❌ 로그인하지 못했습니다.\n잠시 후 `/계정`에서 다시 시도해주세요."),
+                    "로그인하지 못했습니다.\n잠시 후 `/계정`에서 다시 시도해주세요."),
                 attachments=[])
         except Exception:
             pass
