@@ -154,6 +154,50 @@ def test_map_roulette_spin(monkeypatch):
     assert v.last != first
 
 
+def test_roulette_stops_when_message_deleted(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    # 연출 도중 메시지가 지워지면 404를 명령 오류로 올리지 않고 뷰를 닫는다.
+    v = views.MapRouletteView([{"name": "어센트", "icon": ""}, {"name": "서밋", "icon": ""}])
+
+    async def _nosleep(_):
+        pass
+
+    class _Gone:
+        calls = 0
+
+        async def edit(self, **kw):
+            _Gone.calls += 1
+            if _Gone.calls == 2:
+                raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"),
+                                       {"code": 10008, "message": "Unknown Message"})
+
+    stopped = []
+    monkeypatch.setattr(views.asyncio, "sleep", _nosleep)
+    monkeypatch.setattr(v, "stop", lambda: stopped.append(True))
+    v._message = _Gone()
+    asyncio.run(v.spin())
+    assert _Gone.calls == 2
+    assert stopped
+    assert not v._spinning
+
+
+def test_respin_survives_expired_interaction(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    v = views.MapRouletteView([{"name": "어센트", "icon": ""}, {"name": "서밋", "icon": ""}])
+    edits = []
+
+    async def _expired():
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"),
+                               {"code": 10062, "message": "Unknown interaction"})
+
+    msg = _Msg(edits)
+    inter = SimpleNamespace(response=SimpleNamespace(defer=_expired), message=msg)
+    asyncio.run(v._respin(inter))
+    assert len(edits) == 1                       # 무연출 재추첨 결과 편집
+
+
 def test_view_timeouts():
     # 맵추첨과 팀추첨은 1시간(한 판 30~40분 뒤 이어서 사용), 상점은 기본 10분.
     maps = [{"name": "어센트", "icon": ""}]

@@ -1,10 +1,13 @@
 import asyncio
+import logging
 import random
 
 import discord
 from discord import ui
 
 from bot import teams
+
+log = logging.getLogger("valorant-bot.views")
 
 VALORANT_RED = 0xFF4655
 KC_GOLD = 0xE6C34C
@@ -315,11 +318,18 @@ class _RouletteView(_ExpiringView):
                     await self.message.edit(embed=embed, view=None)
                     await asyncio.sleep(_SPIN_INTERVAL)
             await self.message.edit(embed=result, view=self)
+        except discord.NotFound:
+            # 연출 도중 메시지가 지워졌다. 더 편집할 대상이 없으니 뷰를 닫는다.
+            log.info("%s 메시지가 지워져 추첨을 중단합니다", type(self).__name__)
+            self.stop()
         finally:
             self._spinning = False
 
     async def _respin(self, interaction: discord.Interaction):
-        await interaction.response.defer()
+        try:
+            await interaction.response.defer()
+        except discord.NotFound:
+            pass  # 3초 안에 응답하지 못해 만료된 상호작용이어도 메시지는 봇 토큰으로 편집된다
         self.message = interaction.message
         await self.spin(self.REROLL_ANIMATES)
 
