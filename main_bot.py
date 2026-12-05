@@ -11,7 +11,7 @@ _NOISE_EXC_NAMES = (
     "ConnectError", "ReadError", "RemoteProtocolError",
     "ConnectionClosed", "ConnectionResetError", "GatewayNotFound",
     "TimeoutError", "WSServerHandshakeError", "ClientConnectorError",
-    "ClientConnectorDNSError", "ClientOSError",
+    "ClientConnectorDNSError", "ClientOSError", "ConnectionTimeoutError",
 )
 
 
