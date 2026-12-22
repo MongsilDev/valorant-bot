@@ -2,7 +2,6 @@ import base64
 import json
 import logging
 import re
-import time
 import uuid as _uuid
 
 from src.models import TokenSet
@@ -195,18 +194,6 @@ def poll_once(session, sdk_sid: str, country_code: str = "ko-KR") -> str | None:
     if r.status_code in (400, 401, 403, 404):
         raise RuntimeError(f"QR 세션 만료/무효: {r.status_code} {r.text[:80]}")
     return None
-
-
-def poll_qr_login(session, sdk_sid: str, country_code: str = "ko-KR",
-                  timeout: int = 180, interval: int = 2) -> str:
-    """폰 승인까지 폴링하는 CLI용 블로킹 래퍼. login_token 반환."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        token = poll_once(session, sdk_sid, country_code)
-        if token:
-            return token
-        time.sleep(interval)
-    raise TimeoutError("QR 승인 타임아웃")
 
 
 def exchange_login_token(login_token: str) -> TokenSet:
