@@ -2,6 +2,7 @@ import asyncio
 import logging
 import random
 
+import aiohttp
 import discord
 from discord import ui
 
@@ -51,15 +52,36 @@ def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
     return view
 
 
+async def send_error_notice(interaction: discord.Interaction) -> None:
+    view = build_text_view("오류가 발생했습니다.\n잠시 후 다시 시도해주세요.")
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(view=view, ephemeral=True)
+        else:
+            await interaction.response.send_message(view=view, ephemeral=True)
+    except (discord.HTTPException, aiohttp.ClientError, OSError) as e:
+        log.warning("오류 안내 전송 실패: %s", e)
+
+
+class _NotifyErrors:
+    """버튼 콜백 예외는 명령의 @tree.error로 가지 않아 누른 사람에게 직접 알린다."""
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item):
+        await super().on_error(interaction, error, item)
+        await send_error_notice(interaction)
+
+
 def build_header_embed(display_name: str, result, reset_unix: int) -> discord.Embed:
     # 시각은 보고 있는 구역의 만료. <t:t>=시각, <t:R>=남음.
     who = result.riot_id or display_name
-    time_line = f"<t:{reset_unix}:R> | <t:{reset_unix}:t>\n" if reset_unix else ""
-    e = discord.Embed(
-        title=who,
-        description=f"{time_line}{vp_label()} {result.vp:,}   {kc_label()} {result.kc:,}",
-        colour=VALORANT_RED,
-    )
+    lines = []
+    if reset_unix:
+        lines.append(f"<t:{reset_unix}:R> | <t:{reset_unix}:t>")
+    if result.vp is not None:
+        lines.append(f"{vp_label()} {result.vp:,}   {kc_label()} {result.kc:,}")
+    if result.failed:
+        lines.append(f"불러오지 못한 항목: {', '.join(result.failed)}")
+    e = discord.Embed(title=who, description="\n".join(lines), colour=VALORANT_RED)
     if result.card_icon:
         e.set_thumbnail(url=result.card_icon)  # 장착 플레이어 카드 = 발로란트 프로필 사진
     return e
@@ -68,7 +90,10 @@ def build_header_embed(display_name: str, result, reset_unix: int) -> discord.Em
 def _daily_embeds(result) -> list:
     out = []
     for sk in result.skins:
-        price = f"{vp_label()} {sk.cost_vp:,}" if VP_EMOJI else f"{sk.cost_vp:,} VP"
+        if sk.cost_vp is None:
+            price = "가격 확인 불가"
+        else:
+            price = f"{vp_label()} {sk.cost_vp:,}" if VP_EMOJI else f"{sk.cost_vp:,} VP"
         out.append(_card(f"**{sk.name}**\n{price}", colour=sk.tier_color, icon=sk.icon))
     return out
 
@@ -113,7 +138,7 @@ _SECTIONS = [
 ]
 
 
-class ExpiringLayout(ui.LayoutView):
+class ExpiringLayout(_NotifyErrors, ui.LayoutView):
     """본인에게만 보이는 LayoutView의 만료 처리. 만료되면 버튼과 선택을 비활성화.
 
     ephemeral 메시지는 봇 토큰으로 편집할 수 없어 anchor로 편집. 응답으로 보냈으면
@@ -138,7 +163,7 @@ class ExpiringLayout(ui.LayoutView):
                 pass
 
 
-class _ExpiringView(discord.ui.View):
+class _ExpiringView(_NotifyErrors, discord.ui.View):
     """만료 시 버튼을 비활성화하는 공통 베이스. message는 전송 후 호출부가 채운다."""
 
     TIMEOUT = 600
@@ -314,9 +339,7 @@ class _RouletteView(_ExpiringView):
         try:
             frames, result = self._choreograph(animate)
             if animate:
-                for embed in frames:
-                    await self.message.edit(embed=embed, view=None)
-                    await asyncio.sleep(_SPIN_INTERVAL)
+                await self._play(frames)
             await self.message.edit(embed=result, view=self)
         except discord.NotFound:
             # 연출 도중 메시지가 지워졌다. 더 편집할 대상이 없으니 뷰를 닫는다.
@@ -324,6 +347,17 @@ class _RouletteView(_ExpiringView):
             self.stop()
         finally:
             self._spinning = False
+
+    async def _play(self, frames: list):
+        for embed in frames:
+            try:
+                await self.message.edit(embed=embed, view=None)
+            except discord.NotFound:
+                raise
+            except (discord.HTTPException, aiohttp.ClientError, OSError) as e:
+                log.warning("추첨 연출 편집 실패(결과만 표시): %s", e)
+                return
+            await asyncio.sleep(_SPIN_INTERVAL)
 
     async def _respin(self, interaction: discord.Interaction):
         try:
@@ -410,8 +444,8 @@ def missing_tier_message(missing: list) -> str:
             + "\n티어 역할을 받고 다시 시도해주세요.")
 
 
-async def launch_draft(message, players: list, meta: dict, guild):
-    view = TeamDraftView(players, meta, guild)
+async def launch_draft(message, players: list, meta: dict):
+    view = TeamDraftView(players, meta)
     view.message = message
     await view.spin()
 
@@ -421,12 +455,11 @@ class TeamDraftView(_RouletteView):
 
     TIMEOUT = 3600           # 맵추첨과 같이 한 판 끝나고 다음 판 재배정에 이어 쓴다
 
-    def __init__(self, players: list, meta: dict, guild):
+    def __init__(self, players: list, meta: dict):
         super().__init__()
         self.players = players       # [(id, weight)], 정확히 10명
         self.meta = meta             # id: (표시이름, 티어명)
         self.weights = dict(players)
-        self.guild = guild
         self.attack = []             # 배정된 공격팀 id
         self.defense = []
 
@@ -472,8 +505,9 @@ class TeamDraftView(_RouletteView):
         await interaction.response.defer(ephemeral=True)
         # followup 앵커는 15분 만료라 버튼 클릭 메시지로 재앵커.
         self.message = interaction.message
-        atk = discord.utils.get(self.guild.voice_channels, name=teams.VC_ATTACK)
-        dfn = discord.utils.get(self.guild.voice_channels, name=teams.VC_DEFENSE)
+        guild = interaction.guild
+        atk = discord.utils.get(guild.voice_channels, name=teams.VC_ATTACK)
+        dfn = discord.utils.get(guild.voice_channels, name=teams.VC_DEFENSE)
         if not atk or not dfn:
             await interaction.followup.send(
                 view=build_text_view(
@@ -484,7 +518,7 @@ class TeamDraftView(_RouletteView):
         failed, jobs = [], []
         for ids, ch in ((self.attack, atk), (self.defense, dfn)):
             for i in ids:
-                m = self.guild.get_member(i)
+                m = guild.get_member(i)
                 if m is None:
                     failed.append(self.meta[i][0])       # 캐시에 없음(방 이탈 등)
                 else:
@@ -513,6 +547,7 @@ class TeamPickView(ExpiringLayout):
         members = members[:SELECT_MAX]  # 제외 UI가 다룰 수 있는 범위로 한정(상류 가드와 일치)
         self.members = {m.id: m for m in members}
         self.excluded = set()
+        self._starting = False  # 배정 시작 처리 중. 연속 클릭 무시용
         opts = [discord.SelectOption(label=m.display_name[:100], value=str(m.id))
                 for m in members]
         self.sel = ui.Select(placeholder="제외할 유저 선택",
@@ -536,6 +571,9 @@ class TeamPickView(ExpiringLayout):
         await interaction.response.edit_message(view=self)
 
     async def _on_start(self, interaction: discord.Interaction):
+        if self._starting:
+            await interaction.response.defer()
+            return
         pool = [m for mid, m in self.members.items() if mid not in self.excluded]
         if len(pool) != teams.ROSTER:
             await interaction.response.send_message(
@@ -549,17 +587,13 @@ class TeamPickView(ExpiringLayout):
                 view=build_text_view(missing_tier_message(missing)), ephemeral=True,
                 allowed_mentions=discord.AllowedMentions.none())
             return
-        # 버튼 콜백 예외는 명령의 @tree.error가 못 잡으므로 직접 알린다.
+        self._starting = True
         try:
             message = await interaction.channel.send(embed=team_spin_embed())
             await interaction.response.edit_message(
                 view=build_text_view("팀 배정을 시작했습니다."))
-            self.stop()  # stop 뒤에는 on_timeout 미발화
-            await launch_draft(message, players, meta, interaction.guild)
         except Exception:
-            notice = build_text_view("배정을 시작하지 못했습니다.\n잠시 후 다시 시도해주세요.")
-            if interaction.response.is_done():
-                await interaction.followup.send(view=notice, ephemeral=True)
-            else:
-                await interaction.response.send_message(view=notice, ephemeral=True)
+            self._starting = False
             raise
+        self.stop()  # stop 뒤에는 on_timeout 미발화
+        await launch_draft(message, players, meta)

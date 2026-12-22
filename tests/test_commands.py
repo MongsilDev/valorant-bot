@@ -1,4 +1,9 @@
 import asyncio
+from types import SimpleNamespace
+
+import discord
+import httpx
+import pytest
 
 from bot import commands as cmds
 from bot import views
@@ -68,7 +73,7 @@ class _DB:
     async def refresh_cookies(self, uid, cookies, ref):
         pass
 
-    async def save_identity(self, uid, puuid, riot_id, shard):
+    async def save_identity(self, uid, puuid, riot_id, shard, ref=None):
         pass
 
 
@@ -170,6 +175,7 @@ class _RankDB:
         self.linked = set(linked)
         self.idents = idents or {}
         self.saved = []
+        self.refreshed = []
 
     async def exists(self, uid):
         return uid in self.linked
@@ -178,13 +184,16 @@ class _RankDB:
         return ["ck"], b"ref"
 
     async def refresh_cookies(self, uid, cookies, ref):
-        pass
+        self.refreshed.append(cookies)
 
     async def identity(self, uid):
         return self.idents.get(uid)
 
-    async def save_identity(self, uid, puuid, riot_id, shard):
+    async def save_identity(self, uid, puuid, riot_id, shard, ref=None):
         self.saved.append((uid, puuid, riot_id, shard))
+
+    async def fix_shard(self, uid, puuid, shard):
+        self.saved.append((uid, puuid, shard))
 
 
 def _rank_cmd(db):
@@ -276,7 +285,7 @@ def test_rank_mention_heals_bad_stored_shard(monkeypatch):
     it = _RankInteraction()
     db = _RankDB(linked=(7, 8), idents={8: ("P8", "남#KR1", "jp1")})
     asyncio.run(_rank_cmd(db)(it, 대상=_Member(8)))
-    assert db.saved == [(8, "P8", "남#KR1", "ap")]
+    assert db.saved == [(8, "P8", "ap")]
 
 
 def test_rank_technical_error_hides_details(monkeypatch):
@@ -349,3 +358,74 @@ def test_login_exchange_failure_closes_session(monkeypatch):
     asyncio.run(cmds._do_login(it, _RankDB()))
     assert closed == [True]
     assert "로그인하지 못했습니다" in str(it.edits[-1]["view"].to_components())
+
+
+def test_failed_lookup_still_saves_rotated_cookies(monkeypatch):
+    # 재인증 뒤 조회만 실패한 경우에도 회전된 쿠키 저장 필요
+    async def _fail(cookies, **kw):
+        raise cmds.session.StoreError("500", cookies=["rotated"])
+
+    async def _deleted(self):
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "gone")
+
+    monkeypatch.setattr(cmds.session, "fetch_profile", _fail)
+    monkeypatch.setattr(cmds.session, "fetch_store", _fail)
+    monkeypatch.setattr(_RankInteraction, "delete_original_response", _deleted)
+    tree, db = _Tree(), _RankDB()
+    cmds.setup_commands(tree, db)
+    for name in ("랭크", "상점"):
+        it = _RankInteraction()
+        asyncio.run(tree.cmds[name](it))
+        # 공개 응답이 먼저 지워진 경우에도 안내 전송
+        assert "다시 시도해주세요" in str(it.followup.sent[0]["view"].to_components())
+    assert db.refreshed == [["rotated"], ["rotated"]]
+
+
+def test_login_poll_unexpected_error_stops(monkeypatch):
+    # 네트워크 오류만 재시도, 형식이 바뀐 응답은 바로 실패 안내
+    polls = []
+
+    async def _start():
+        return SimpleNamespace(close=lambda: None), {"qr_png": b"png", "sdk_sid": "s"}
+
+    async def _poll(sess, sid):
+        polls.append(sid)
+        raise httpx.ReadTimeout("t") if len(polls) == 1 else KeyError("success")
+
+    async def _sleep(_):
+        pass
+
+    monkeypatch.setattr(cmds.session, "start_login", _start)
+    monkeypatch.setattr(cmds.session, "poll_login", _poll)
+    monkeypatch.setattr(cmds.asyncio, "sleep", _sleep)
+    it = _LoginInteraction()
+    asyncio.run(cmds._do_login(it, _RankDB()))
+    assert len(polls) == 2
+    assert "로그인하지 못했습니다" in str(it.edits[-1]["view"].to_components())
+
+
+def test_logout_revokes_even_if_reply_fails(monkeypatch):
+    revoked = []
+
+    async def _logout(cookies):
+        revoked.append(cookies)
+
+    async def _edit(**kw):
+        raise discord.NotFound(SimpleNamespace(status=404, reason="Not Found"), "gone")
+
+    class _LogoutDB(_RankDB):
+        async def delete(self, uid):
+            self.linked.discard(uid)
+
+    monkeypatch.setattr(cmds.session, "riot_logout", _logout)
+    db = _LogoutDB()
+
+    async def go():
+        view = cmds._account_logged_in_view(db, "", cmds.session.AccountInfo())
+        btn = next(c for c in view.walk_children() if isinstance(c, discord.ui.Button))
+        it = SimpleNamespace(user=_Member(7), response=SimpleNamespace(edit_message=_edit))
+        with pytest.raises(discord.NotFound):
+            await btn.callback(it)
+
+    asyncio.run(go())
+    assert revoked == [["ck"]] and not db.linked

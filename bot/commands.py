@@ -24,6 +24,15 @@ def _log_store_error(label: str, e: Exception) -> None:
         log.exception("%s 중 예외: %s", label, e)
 
 
+async def _replace_with_notice(interaction: discord.Interaction, text: str) -> None:
+    """공개 대기 응답 삭제 후 본인에게만 안내"""
+    try:
+        await interaction.delete_original_response()
+    except discord.NotFound:
+        pass
+    await interaction.followup.send(view=views.build_text_view(text), ephemeral=True)
+
+
 def setup_commands(tree: app_commands.CommandTree, db):
 
     @tree.error
@@ -32,14 +41,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
         # defer 후 응답 없이 중단되면 사용자에게 '응답 없음'으로 표시된다.
         log.error("명령 오류(%s): %s", interaction.command and interaction.command.name, error,
                   exc_info=error)
-        msg = views.build_text_view("오류가 발생했습니다.\n잠시 후 다시 시도해주세요.")
-        try:
-            if interaction.response.is_done():
-                await interaction.followup.send(view=msg, ephemeral=True)
-            else:
-                await interaction.response.send_message(view=msg, ephemeral=True)
-        except Exception:
-            pass
+        await views.send_error_notice(interaction)
 
     @tree.command(name="계정", description="Riot 계정 연동 관리")
     async def account(interaction: discord.Interaction):
@@ -57,19 +59,18 @@ def setup_commands(tree: app_commands.CommandTree, db):
         try:
             result = await session.fetch_store(cookies)
         except session.SessionExpired:
-            await interaction.delete_original_response()
-            await interaction.followup.send(
-                view=views.build_text_view("세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요."),
-                ephemeral=True)
+            await _replace_with_notice(
+                interaction, "세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요.")
             return
         except session.StoreError as e:
             _log_store_error("상점 조회", e)
-            await interaction.delete_original_response()
-            msg = e.user_message or "상점을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요."
-            await interaction.followup.send(view=views.build_text_view(msg), ephemeral=True)
+            await db.refresh_cookies(uid, e.cookies, ref)
+            await _replace_with_notice(
+                interaction,
+                e.user_message or "상점을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요.")
             return
+        await db.save_identity(uid, result.puuid, result.riot_id, result.shard, ref)
         await db.refresh_cookies(uid, result.cookies, ref)
-        await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
         view = views.StoreView(interaction.user.display_name, result, interaction.user.id)
         view.message = await interaction.followup.send(embeds=view.embeds(), view=view)
 
@@ -117,24 +118,22 @@ def setup_commands(tree: app_commands.CommandTree, db):
         try:
             result = await session.fetch_profile(cookies, **kwargs)
         except session.SessionExpired:
-            await interaction.delete_original_response()
-            await interaction.followup.send(
-                view=views.build_text_view("세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요."),
-                ephemeral=True)
+            await _replace_with_notice(
+                interaction, "세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요.")
             return
         except session.StoreError as e:
             _log_store_error("랭크 조회", e)
-            await interaction.delete_original_response()
-            msg = e.user_message or "프로필을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요."
-            await interaction.followup.send(
-                view=views.build_text_view(msg), ephemeral=True)
+            await db.refresh_cookies(uid, e.cookies, ref)
+            await _replace_with_notice(
+                interaction,
+                e.user_message or "프로필을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요.")
             return
-        await db.refresh_cookies(uid, result.cookies, ref)
         if not kwargs:  # 본인 조회는 identity 백필
-            await db.save_identity(uid, result.puuid, result.riot_id, result.shard)
+            await db.save_identity(uid, result.puuid, result.riot_id, result.shard, ref)
         elif 대상 and result.shard and result.shard != ident[2]:
             # 저장된 shard가 틀렸으면 교차 확인으로 찾은 값으로 교정
-            await db.save_identity(대상.id, ident[0], ident[1], result.shard)
+            await db.fix_shard(대상.id, ident[0], result.shard)
+        await db.refresh_cookies(uid, result.cookies, ref)
         await interaction.followup.send(embeds=views.profile_embeds(result))
 
     @tree.command(name="맵추첨", description="VALORANT 맵 추첨")
@@ -187,7 +186,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
             return
         await interaction.response.defer()
         message = await interaction.followup.send(embed=views.team_spin_embed(), wait=True)
-        await views.launch_draft(message, players, meta, interaction.guild)
+        await views.launch_draft(message, players, meta)
 
 
 async def _send_account(interaction: discord.Interaction, db):
@@ -208,7 +207,7 @@ async def _send_account(interaction: discord.Interaction, db):
         return
     except session.StoreError as e:
         _log_store_error("계정 조회", e)
-        info = session.AccountInfo()  # 일시 오류면 요약 없이 기본 연동 화면
+        info = session.AccountInfo(cookies=e.cookies)  # 일시 오류면 요약 없이 기본 연동 화면
     await db.refresh_cookies(uid, info.cookies, ref)
     view = _account_logged_in_view(db, await db.updated_at(uid), info)
     view.anchor = await interaction.followup.send(view=view, ephemeral=True)
@@ -247,11 +246,13 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
         view.stop()
         cookies, _ = await db.load_cookies(interaction.user.id)
         await db.delete(interaction.user.id)
-        await interaction.response.edit_message(
-            view=views.build_text_view("로그아웃했습니다.\n`/계정`으로 다시 로그인할 수 있습니다."))
-        if cookies:
-            # 응답을 먼저 보낸 뒤 호출한다. Riot 왕복이 3초 인터랙션 응답 한도를 넘길 수 있다.
-            await session.riot_logout(cookies)
+        try:
+            await interaction.response.edit_message(
+                view=views.build_text_view("로그아웃했습니다.\n`/계정`으로 다시 로그인할 수 있습니다."))
+        finally:
+            if cookies:
+                # Riot 왕복이 3초 인터랙션 응답 한도를 넘길 수 있어 응답 전송 뒤 호출
+                await session.riot_logout(cookies)
 
     btn.callback = on_logout
     who = info.riot_id or "연동됨"
@@ -286,8 +287,8 @@ async def _do_login(interaction: discord.Interaction, db):
                 token = await session.poll_login(sess, info["sdk_sid"])
             except RuntimeError:
                 break  # QR 세션 만료/무효 = 진짜 종료
-            except Exception as e:
-                log.debug("폴링 일시 오류(재시도): %s", e)
+            except (httpx.HTTPError, ValueError) as e:
+                log.warning("QR 폴링 일시 오류(재시도): %s", e)
                 continue  # 만료로 오인 금지
             if token:
                 break

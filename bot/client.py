@@ -10,7 +10,8 @@ from discord import app_commands
 from bot import views
 from bot.commands import setup_commands
 from bot.store_db import StoreDB
-from src import store
+from src import store, valapi
+from src.http import new_session
 
 log = logging.getLogger("valorant-bot.client")
 
@@ -42,10 +43,13 @@ def _tier_icon_urls() -> dict:
 
     역할명 매칭 때문에 언어는 ko-KR 고정. 서브티어 아이콘은 모양이 같아 첫 항목만 쓴다.
     """
-    r = httpx.get("https://valorant-api.com/v1/competitivetiers",
-                  params={"language": "ko-KR"}, timeout=20)
+    s = new_session()
+    try:
+        tiers = valapi.tier_sets(s)[-1]["tiers"]
+    finally:
+        s.close()
     out = {}
-    for t in r.json()["data"][-1]["tiers"]:
+    for t in tiers:
         name = _TIER_EMOJI_NAMES.get(t["tierName"].split()[0])
         if name and t.get("smallIcon"):
             out.setdefault(name, t["smallIcon"])
@@ -92,12 +96,22 @@ def run():
 
     intents = discord.Intents.default()
     intents.members = True  # /팀추첨: 음성채널 멤버 목록, 역할 조회(Server Members Intent 필요)
-    client = discord.Client(intents=intents)
+    client = discord.Client(intents=intents, allowed_mentions=discord.AllowedMentions.none())
     tree = app_commands.CommandTree(client)
     db = StoreDB("data/accounts.db", key)
     setup_commands(tree, db)
 
+    started_at = discord.utils.utcnow()
     ready = {"done": False}
+
+    @client.event
+    async def on_interaction(interaction: discord.Interaction):
+        # 재시작 전에 보낸 메시지의 버튼은 메모리에 뷰가 없어 별도 안내
+        if (interaction.type is discord.InteractionType.component
+                and interaction.message and interaction.message.created_at < started_at):
+            await interaction.response.send_message(
+                view=views.build_text_view("버튼이 만료됐습니다.\n명령을 다시 실행해주세요."),
+                ephemeral=True)
 
     @client.event
     async def on_ready():

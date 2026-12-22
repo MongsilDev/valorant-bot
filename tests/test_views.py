@@ -204,7 +204,7 @@ def test_view_timeouts():
     assert views.MapRouletteView(maps).timeout == 3600
     players = [(i, 5) for i in range(10)]
     meta = {i: (f"P{i}", "골드") for i in range(10)}
-    assert views.TeamDraftView(players, meta, guild=None).timeout == 3600
+    assert views.TeamDraftView(players, meta).timeout == 3600
     store = views.StoreView("몽실", StoreResult(skins=[], reset_unix=1, riot_id=""), owner_id=7)
     assert store.timeout == 600
 
@@ -246,7 +246,7 @@ def test_team_result_embed_lists_both_teams_with_tier():
     # 배정 결과 카드: 공/수 필드에 티어 + 멤버 멘션. 티어합 등 숫자는 노출 안 함.
     players = [(i, 5) for i in range(10)]
     meta = {i: (f"P{i}", "골드") for i in range(10)}
-    v = views.TeamDraftView(players, meta, guild=None)
+    v = views.TeamDraftView(players, meta)
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
     assert [f.name for f in e.fields] == ["🔴 공격팀", "🔵 수비팀"]
@@ -262,7 +262,7 @@ def test_team_result_sorted_by_tier_desc():
     tiers = ["아이언", "레디언트", "골드", "다이아몬드", "브론즈"]
     players = [(i, teams.TIER_WEIGHTS[tiers[i % 5]]) for i in range(10)]
     meta = {i: (f"P{i}", tiers[i % 5]) for i in range(10)}
-    v = views.TeamDraftView(players, meta, guild=None)
+    v = views.TeamDraftView(players, meta)
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
     assert e.fields[0].value.splitlines() == [
@@ -275,7 +275,7 @@ def test_team_result_uses_tier_emoji(monkeypatch):
     monkeypatch.setattr(views, "TIER_EMOJIS", {"골드": "<:tier_gold:1>"})
     players = [(i, 4) for i in range(10)]
     meta = {i: (f"P{i}", "골드") for i in range(10)}
-    v = views.TeamDraftView(players, meta, guild=None)
+    v = views.TeamDraftView(players, meta)
     v.attack, v.defense = list(range(5)), list(range(5, 10))
     e = v._result_embed()
     assert "<:tier_gold:1> <@0>" in e.fields[0].value
@@ -398,3 +398,80 @@ def test_expiring_layout_disables_items_on_timeout():
     v.anchor = _Anchor()
     asyncio.run(v.on_timeout())
     assert v.sel.disabled and edits and edits[0]["view"] is v
+
+
+def test_store_view_marks_failed_parts():
+    r = StoreResult(skins=[StoreSkin("리버 밴달", None, "")], reset_unix=1000, riot_id="몽실#KR1",
+                    failed=["잔액", "야시장"])
+    header, skin = views.StoreView("몽실", r, owner_id=7).embeds()
+    assert header.description == "<t:1000:R> | <t:1000:t>\n불러오지 못한 항목: 잔액, 야시장"
+    assert skin.description == "**리버 밴달**\n가격 확인 불가"
+
+
+def _http_error(status):
+    from types import SimpleNamespace
+    return discord.HTTPException(SimpleNamespace(status=status, reason="x"), "x")
+
+
+def test_roulette_shows_result_when_a_frame_fails(monkeypatch):
+    import asyncio
+    v = views.MapRouletteView([{"name": "어센트", "icon": ""}, {"name": "서밋", "icon": ""}])
+    edits = []
+
+    class _Flaky:
+        async def edit(self, **kw):
+            edits.append(kw)
+            if len(edits) == 1:
+                raise _http_error(503)
+
+    v._message = _Flaky()
+    asyncio.run(v.spin())
+    assert len(edits) == 2 and edits[-1]["view"] is v
+
+
+def test_team_pick_double_click_starts_once(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    launched, sent = [], []
+
+    async def _launch(message, players, meta):
+        launched.append(message)
+
+    async def _send(**kw):
+        await asyncio.sleep(0)
+        sent.append(kw)
+        if len(sent) == 1:
+            raise _http_error(503)
+        return "msg"
+
+    async def _defer():
+        pass
+
+    monkeypatch.setattr(views, "launch_draft", _launch)
+
+    def _inter():
+        r = _Resp()
+        r.defer = _defer
+        return SimpleNamespace(response=r, channel=SimpleNamespace(send=_send))
+
+    async def go():
+        v = views.TeamPickView([_M(i) for i in range(10)])
+        try:
+            await v._on_start(_inter())
+        except discord.HTTPException:
+            pass
+        await asyncio.gather(v._on_start(_inter()), v._on_start(_inter()))  # 실패 뒤 다시 가능
+
+    asyncio.run(go())
+    assert launched == ["msg"] and len(sent) == 2
+
+
+def test_button_error_notifies_user():
+    import asyncio
+    from types import SimpleNamespace
+    maps = [{"name": "어센트", "icon": ""}]
+    for v in (views.MapRouletteView(maps), views.TeamPickView([_M(0)])):
+        it = SimpleNamespace(response=_Resp())
+        asyncio.run(v.on_error(it, RuntimeError("x"), None))
+        sent = it.response.sent[0]
+        assert isinstance(sent["view"], discord.ui.LayoutView) and sent["ephemeral"]
