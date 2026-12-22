@@ -6,17 +6,11 @@ import time
 import aiosqlite
 from cryptography.fernet import Fernet, InvalidToken
 
-from src import riot_auth
-
 log = logging.getLogger("valorant-bot.store_db")
 
 
 class StoreDB:
-    """discord_user_id별 Fernet 암호화된 인증 쿠키 저장.
-
-    값은 [{name,value,domain}] JSON. ssid 단독 문자열이 든 행도 읽히며,
-    다음 저장 때 JSON으로 승격된다.
-    """
+    """discord_user_id별 Fernet 암호화된 인증 쿠키 저장. 값은 [{name,value,domain}] JSON"""
 
     def __init__(self, path: str, key: str):
         self._path = path
@@ -28,12 +22,8 @@ class StoreDB:
             await db.execute(
                 "CREATE TABLE IF NOT EXISTS accounts("
                 "discord_user_id INTEGER PRIMARY KEY, "
-                "ssid_enc BLOB NOT NULL, updated_at TEXT NOT NULL)")
-            async with db.execute("PRAGMA table_info(accounts)") as cur:
-                cols = {row[1] for row in await cur.fetchall()}
-            for col in ("puuid", "riot_id", "shard"):
-                if col not in cols:
-                    await db.execute(f"ALTER TABLE accounts ADD COLUMN {col} TEXT")
+                "ssid_enc BLOB NOT NULL, updated_at TEXT NOT NULL, "
+                "puuid TEXT, riot_id TEXT, shard TEXT)")
             await db.commit()
         os.chmod(self._path, 0o600)
 
@@ -80,17 +70,10 @@ class StoreDB:
         if not row:
             return None, None
         try:
-            raw = self._fernet.decrypt(row[0]).decode()
+            return json.loads(self._fernet.decrypt(row[0])), row[0]
         except InvalidToken:
             log.error("저장된 쿠키 복호화 실패(FERNET_KEY 확인): user=%s", uid)
             return [], row[0]
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            data = None
-        if not isinstance(data, list):
-            data = riot_auth.legacy_cookies(raw)
-        return data, row[0]
 
     async def save_identity(self, uid: int, puuid: str, riot_id: str, shard: str,
                             ref: bytes | None = None):

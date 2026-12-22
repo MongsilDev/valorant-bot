@@ -33,11 +33,6 @@ def _id_token_from_uri(uri: str) -> str:
 _AUTH_DOMAIN = "auth.riotgames.com"
 
 
-def legacy_cookies(ssid: str) -> list:
-    """옛 저장 형식(ssid 문자열)을 쿠키 목록으로 승격."""
-    return [{"name": "ssid", "value": ssid, "domain": _AUTH_DOMAIN}]
-
-
 def load_cookies(session, cookies: list) -> None:
     for c in cookies:
         session.cookies.set(c["name"], c["value"], domain=c.get("domain") or _AUTH_DOMAIN)

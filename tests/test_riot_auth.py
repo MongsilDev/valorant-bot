@@ -85,21 +85,21 @@ def test_fetch_shard_unknown_region_falls_through():
     assert fetch_shard(_ShardSess(pas_region="zz"), access, "idtok") == "kr"
 
 
-def test_cookie_roundtrip_and_legacy():
+def test_cookie_roundtrip():
     import httpx
-    from src.riot_auth import load_cookies, dump_cookies, legacy_cookies
+    from src.riot_auth import load_cookies, dump_cookies
 
     s = httpx.Client()
-    load_cookies(s, legacy_cookies("LEGACY"))
+    load_cookies(s, [{"name": "ssid", "value": "SSID", "domain": "auth.riotgames.com"}])
     s.cookies.set("tdid", "TD", domain="auth.riotgames.com")
     s.cookies.set("other", "X", domain="example.com")  # riot 외 도메인은 저장 제외
     out = dump_cookies(s)
     assert {c["name"] for c in out} == {"ssid", "tdid"}
-    assert [c["value"] for c in out if c["name"] == "ssid"] == ["LEGACY"]
+    assert [c["value"] for c in out if c["name"] == "ssid"] == ["SSID"]
 
     s2 = httpx.Client()
     load_cookies(s2, out)  # dict 목록 재복원
-    assert s2.cookies.get("ssid", domain="auth.riotgames.com") == "LEGACY"
+    assert s2.cookies.get("ssid", domain="auth.riotgames.com") == "SSID"
 
 
 def test_reauth_returns_rotated_cookies():

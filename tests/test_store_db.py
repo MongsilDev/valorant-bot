@@ -67,31 +67,6 @@ def test_save_overwrites(tmp_path):
     asyncio.run(go())
 
 
-def test_legacy_ssid_row_is_promoted_on_read(tmp_path):
-    # 과거 형식(ssid 단독 문자열) 행은 읽는 즉시 쿠키 목록으로 승격된다.
-    path = str(tmp_path / "acc.db")
-    key = Fernet.generate_key().decode()
-    db = StoreDB(path, key)
-
-    async def go():
-        await db.init()
-
-    asyncio.run(go())
-    legacy = Fernet(key.encode()).encrypt(b"LEGACY_SSID")
-    conn = sqlite3.connect(path)
-    conn.execute("INSERT INTO accounts(discord_user_id, ssid_enc, updated_at) "
-                 "VALUES(?,?,?)", (5, legacy, "2026-07-24"))
-    conn.commit()
-
-    async def check():
-        cookies, ref = await db.load_cookies(5)
-        assert cookies == [{"name": "ssid", "value": "LEGACY_SSID",
-                            "domain": "auth.riotgames.com"}]
-        assert ref == legacy
-
-    asyncio.run(check())
-
-
 def test_identity_roundtrip(tmp_path):
     db = _db(tmp_path)
 
@@ -106,27 +81,6 @@ def test_identity_roundtrip(tmp_path):
         assert await db.identity(1) == ("puuid-1", "몽실#KR1", "kr")
         await db.save_cookies(1, _CK)  # 재로그인은 다른 계정일 수 있어 identity 초기화
         assert await db.identity(1) is None
-
-    asyncio.run(go())
-
-
-def test_identity_migration_old_schema(tmp_path):
-    # 구 스키마 DB에 init()을 다시 실행해도 컬럼이 추가되고 기존 행이 유지된다.
-    path = str(tmp_path / "old.db")
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE accounts(discord_user_id INTEGER PRIMARY KEY, "
-                 "ssid_enc BLOB NOT NULL, updated_at TEXT NOT NULL)")
-    conn.execute("INSERT INTO accounts VALUES(7, x'00', '2026-01-01')")
-    conn.commit()
-    conn.close()
-    db = StoreDB(path, Fernet.generate_key().decode())
-
-    async def go():
-        await db.init()
-        assert await db.identity(7) is None
-        await db.save_identity(7, "p", "n#t", "ap")
-        assert await db.identity(7) == ("p", "n#t", "ap")
-        assert await db.updated_at(7) == "2026-01-01"
 
     asyncio.run(go())
 
