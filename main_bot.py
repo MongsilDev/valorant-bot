@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 
 import sentry_sdk
@@ -22,6 +23,16 @@ def _sentry_before_send(event, hint):
     return event
 
 
+def _sentry_before_breadcrumb(crumb, hint):
+    # 요청 기록 URL의 디스코드 상호작용 토큰과 조회 닉네임 제거
+    data = crumb.get("data") or {}
+    if "url" in data:
+        data["url"] = re.sub(r"(/(?:webhooks|interactions)/\d+/)[^/?#]+", r"\1[token]",
+                             data["url"].split("?", 1)[0])
+    data.pop("http.query", None)
+    return crumb
+
+
 def _load_env():
     # python-dotenv 없이 쓰는 .env 최소 파서
     if os.path.exists(".env"):
@@ -38,6 +49,7 @@ sentry_sdk.init(
     dsn=os.environ.get("SENTRY_DSN", ""),
     traces_sample_rate=0.1,
     before_send=_sentry_before_send,
+    before_breadcrumb=_sentry_before_breadcrumb,
     # 핸들러 지역변수에 복호화된 인증 쿠키가 남아 있다. 기본 스크러버는 안 지운다.
     include_local_variables=False,
 )
