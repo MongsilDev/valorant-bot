@@ -1,5 +1,7 @@
 import datetime
 
+import pytest
+
 from src import profile
 from src.models import TokenSet
 
@@ -268,7 +270,11 @@ def test_resolve_alias():
     assert kw["headers"] == {"Authorization": "Bearer tok"}
     assert profile.resolve_alias(_Sess({"aliases/v1/aliases": _Resp([])}),
                                  "tok", "없는", "계정") == ""
-    assert profile.resolve_alias(_Sess({"aliases/v1/aliases": _Resp({}, 401)}),
+    assert profile.resolve_alias(_Sess({"aliases/v1/aliases": _Resp({}, 404)}),
                                  "tok", "몽", "실") == ""
+    for status in (401, 429, 500):  # 없는 계정과 구분
+        with pytest.raises(RuntimeError):
+            profile.resolve_alias(_Sess({"aliases/v1/aliases": _Resp({}, status)}),
+                                  "tok", "몽", "실")
 
 

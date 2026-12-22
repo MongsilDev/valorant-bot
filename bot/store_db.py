@@ -1,11 +1,14 @@
 import json
+import logging
 import os
 import time
 
 import aiosqlite
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 from src import riot_auth
+
+log = logging.getLogger("valorant-bot.store_db")
 
 
 class StoreDB:
@@ -66,14 +69,21 @@ class StoreDB:
             await db.commit()
 
     async def load_cookies(self, uid: int) -> tuple:
-        """(쿠키, 원본 암호문) 반환. 암호문은 refresh_cookies의 CAS 기준값. 미연동은 (None, None)."""
+        """쿠키와 원본 암호문 반환. 암호문은 refresh_cookies와 save_identity의 CAS 기준값
+
+        미연동이면 둘 다 None. 복호화 실패는 빈 쿠키로 반환해 만료와 같이 재로그인 안내
+        """
         async with aiosqlite.connect(self._path) as db:
             async with db.execute(
                     "SELECT ssid_enc FROM accounts WHERE discord_user_id=?", (uid,)) as cur:
                 row = await cur.fetchone()
         if not row:
             return None, None
-        raw = self._fernet.decrypt(row[0]).decode()
+        try:
+            raw = self._fernet.decrypt(row[0]).decode()
+        except InvalidToken:
+            log.error("저장된 쿠키 복호화 실패(FERNET_KEY 확인): user=%s", uid)
+            return [], row[0]
         try:
             data = json.loads(raw)
         except ValueError:
@@ -82,14 +92,28 @@ class StoreDB:
             data = riot_auth.legacy_cookies(raw)
         return data, row[0]
 
-    async def save_identity(self, uid: int, puuid: str, riot_id: str, shard: str):
-        """본인 조회/로그인 성공 시 백필과 멘션 대상 shard 교정. puuid 없으면 무시(불완전 데이터로 덮어쓰지 않는다)."""
+    async def save_identity(self, uid: int, puuid: str, riot_id: str, shard: str,
+                            ref: bytes | None = None):
+        """본인 조회/로그인 성공 시 백필. puuid 없으면 무시(불완전 데이터로 덮어쓰지 않는다).
+
+        ref: 조회에 쓴 쿠키의 암호문. 조회 중 다른 계정으로 재로그인한 경우 저장 생략
+        암호문이 바뀌는 refresh_cookies보다 먼저 호출 필요
+        """
         if not puuid:
             return
         async with aiosqlite.connect(self._path) as db:
             await db.execute(
-                "UPDATE accounts SET puuid=?, riot_id=?, shard=? WHERE discord_user_id=?",
-                (puuid, riot_id, shard, uid))
+                "UPDATE accounts SET puuid=?, riot_id=?, shard=? "
+                "WHERE discord_user_id=? AND ssid_enc=COALESCE(?, ssid_enc)",
+                (puuid, riot_id, shard, uid, ref))
+            await db.commit()
+
+    async def fix_shard(self, uid: int, puuid: str, shard: str):
+        """멘션 대상의 틀린 shard 교정. 그사이 바뀐 계정은 제외"""
+        async with aiosqlite.connect(self._path) as db:
+            await db.execute(
+                "UPDATE accounts SET shard=? WHERE discord_user_id=? AND puuid=?",
+                (shard, uid, puuid))
             await db.commit()
 
     async def identity(self, uid: int) -> tuple | None:

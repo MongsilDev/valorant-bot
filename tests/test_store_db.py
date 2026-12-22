@@ -159,3 +159,37 @@ def test_refresh_cas_keeps_updated_at_and_never_resurrects(tmp_path):
         assert await db.exists(99) is False
 
     asyncio.run(check())
+
+
+def test_identity_not_saved_over_another_account(tmp_path):
+    # 조회 도중 재로그인 시 먼저 시작한 조회 결과를 새 계정에 저장 금지
+    db = _db(tmp_path)
+
+    async def go():
+        await db.init()
+        await db.save_cookies(1, _CK)
+        _, old = await db.load_cookies(1)
+        await db.save_cookies(1, _CK)
+        await db.save_identity(1, "old", "옛#KR1", "kr", old)
+        assert await db.identity(1) is None
+        _, ref = await db.load_cookies(1)
+        await db.save_identity(1, "new", "새#KR1", "kr", ref)
+        await db.fix_shard(1, "old", "ap")
+        assert await db.identity(1) == ("new", "새#KR1", "kr")
+        await db.fix_shard(1, "new", "ap")
+        assert await db.identity(1) == ("new", "새#KR1", "ap")
+
+    asyncio.run(go())
+
+
+def test_undecryptable_row_reads_as_no_cookies(tmp_path):
+    async def go():
+        await _db(tmp_path).init()
+        await _db(tmp_path).save_cookies(1, _CK)
+        other = _db(tmp_path)  # 다른 키
+        cookies, ref = await other.load_cookies(1)
+        assert cookies == [] and ref
+        await other.save_cookies(1, _CK)
+        assert (await other.load_cookies(1))[0] == _CK
+
+    asyncio.run(go())

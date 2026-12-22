@@ -443,7 +443,8 @@ def test_optional_store_failure_keeps_daily(monkeypatch):
     monkeypatch.setattr(session, "store", _ST())
     res = asyncio.run(session.fetch_store("SSID"))
     assert [sk.name for sk in res.skins] == ["스킨-U1"]  # 핵심 유지
-    assert res.night_market == [] and res.vp == 0 and res.kc == 0  # 선택 실패는 생략
+    assert res.night_market == [] and res.vp is None and res.kc is None
+    assert res.failed == ["잔액", "야시장"]  # 잔액 0이나 야시장 없음과 구분
 
 
 def test_client_version_failure_is_store_error_not_expired(monkeypatch):
@@ -717,3 +718,135 @@ def test_bounded_cache_prunes_expired_and_caps(monkeypatch):
     for i in range(5):
         session._put_bounded(cache, i, i, ttl=100)
     assert len(cache) == 3
+
+
+_SSID = [{"name": "ssid", "value": "S"}]
+
+
+def _boom(*a, **k):
+    raise RuntimeError("500")
+
+
+def test_reset_ts_ignores_response_delay():
+    # 23:59:58에 요청해 남은 2초를 받은 경우 응답 지연과 무관하게 만료는 정각
+    assert session._reset_ts(86398.0, 2) == 86400
+    assert session._reset_ts(86398.0, 0) == 0
+
+
+def test_store_reset_uses_request_time(monkeypatch):
+    _core_stubs(monkeypatch)
+    clock = {"t": 86398.0}
+    monkeypatch.setattr(session.time, "time", lambda: clock["t"])
+
+    def _storefront(*a):
+        clock["t"] += 5
+        return {}
+
+    class _ST:
+        fetch_storefront = staticmethod(_storefront)
+        parse_storefront = staticmethod(lambda raw: ([], 2))
+        parse_night_market = staticmethod(lambda raw: ([], 2))
+        parse_bundles = staticmethod(lambda raw: [])
+        parse_accessory = staticmethod(lambda raw: ([], 2))
+        fetch_wallet = staticmethod(lambda *a: {"vp": 0, "kc": 0})
+
+    monkeypatch.setattr(session, "store", _ST())
+    res = asyncio.run(session.fetch_store(_SSID))
+    assert (res.reset_unix, res.night_reset, res.accessory_reset) == (86400,) * 3
+
+
+@pytest.mark.parametrize("name", ["seasons", "tier_sets"])
+def test_profile_without_required_meta_is_error_not_unranked(monkeypatch, name):
+    _profile_env(monkeypatch, {"mmr": 0, "level": 0})
+    monkeypatch.setattr(session.valapi, name, _boom)
+    with pytest.raises(session.StoreError) as ei:
+        asyncio.run(session.fetch_profile(_SSID))
+    assert ei.value.cookies[0]["value"] == "ROT"  # 회전된 쿠키는 호출부가 저장
+    assert not session._PROFILE_CACHE
+
+
+@pytest.mark.parametrize("target, name", [("valapi", "competitive_seasons"),
+                                          ("profile", "fetch_match_player")])
+def test_partial_profile_is_not_cached(monkeypatch, target, name):
+    _profile_env(monkeypatch, {"mmr": 0, "level": 0})
+    monkeypatch.setattr(getattr(session, target), name, _boom)
+    assert asyncio.run(session.fetch_profile(_SSID)).tier == 24
+    assert not session._PROFILE_CACHE
+
+
+def test_probe_does_not_report_unranked_when_a_shard_failed(monkeypatch):
+    _profile_env(monkeypatch, {"mmr": 0, "level": 0})
+    monkeypatch.setattr(session.profile, "fetch_mmr", lambda *a: {"QueueSkills": {}})
+
+    def _ids(s, t, puuid, shard, ver, q=""):
+        raise LookupError("404") if shard == "ap" else RuntimeError("500")
+
+    monkeypatch.setattr(session.profile, "fetch_match_ids", _ids)
+    with pytest.raises(session.StoreError) as ei:
+        asyncio.run(session.fetch_profile(_SSID, riot_name="남#KR1"))
+    assert ei.value.user_message == ""
+
+
+def test_not_found_does_not_trigger_reauth(monkeypatch):
+    from src.models import TokenSet
+    try:
+        r1, state = _profile_cached_token_env(monkeypatch, lambda st: TokenSet(access_token="A"))
+        monkeypatch.setattr(session.profile, "resolve_alias", lambda s, a, n, t: "")
+        with pytest.raises(session.StoreError) as ei:
+            asyncio.run(session.fetch_profile(r1.cookies, riot_name="없는#계정"))
+        assert ei.value.user_message and state["reauth"] == 0
+    finally:
+        session._TOKEN_CACHE.clear()
+        session._PROFILE_CACHE.clear()
+
+
+def test_match_cache_keeps_only_recent_ids(monkeypatch):
+    _profile_env(monkeypatch, {"mmr": 0, "level": 0})
+    saved = []
+    monkeypatch.setattr(session.profile, "load_match_cache", lambda p: {"old": {"k": 1}})
+    monkeypatch.setattr(session.profile, "save_match_cache", lambda p, e: saved.append(e))
+    asyncio.run(session.fetch_profile(_SSID))
+    assert list(saved[0]) == ["m1", "m2"]
+
+
+def test_account_survives_shard_failure(monkeypatch):
+    _core_stubs(monkeypatch)
+    monkeypatch.setattr(session.riot_auth, "fetch_shard", _boom, raising=False)
+    monkeypatch.setattr(session.riot_auth, "fetch_userinfo",
+                        lambda s, a: {"sub": "PU", "acct": {"game_name": "나", "tag_line": "K"}},
+                        raising=False)
+    info = asyncio.run(session.fetch_account(_SSID))
+    assert info.riot_id == "나#K" and info.shard == ""
+
+
+@pytest.mark.parametrize("cookies", [None, []])
+def test_missing_cookies_ask_for_login(cookies):
+    with pytest.raises(session.SessionExpired):
+        asyncio.run(session.fetch_store(cookies))
+
+
+def test_logout_drops_cached_token(monkeypatch):
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
+    session._TOKEN_CACHE["S"] = (object(), 0)
+    asyncio.run(session.riot_logout(_SSID))
+    assert "S" not in session._TOKEN_CACHE
+
+
+def test_maps_failure_returns_empty(monkeypatch):
+    monkeypatch.setattr(session, "new_session", lambda: _DummySession())
+    monkeypatch.setattr(session.valapi, "standard_maps", lambda s: [{"name": "펄"}])
+    assert asyncio.run(session.fetch_maps()) == [{"name": "펄"}]
+    monkeypatch.setattr(session.valapi, "standard_maps", _boom)
+    assert asyncio.run(session.fetch_maps()) == []
+
+
+def test_repr_hides_credentials():
+    from src.models import TokenSet
+    ck = [{"name": "ssid", "value": "SECRET"}]
+    tokens = TokenSet(access_token="SECRET", entitlements_token="SECRET", id_token="SECRET",
+                      cookies=ck)
+    objs = [tokens, session.AccountInfo(cookies=ck),
+            session.StoreResult(skins=[], reset_unix=0, riot_id="", cookies=ck),
+            session.ProfileResult(cookies=ck),
+            session._AuthCtx(tokens=tokens, puuid="", shard="", ver="", cookies=ck)]
+    assert "SECRET" not in repr(objs)

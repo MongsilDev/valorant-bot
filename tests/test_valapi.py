@@ -1,7 +1,10 @@
 import json
 import re
 
-from src.valapi import parse_skinlevel, _cache_path
+import httpx
+import pytest
+
+from src.valapi import parse_skinlevel
 from src import valapi
 from src.models import SkinMeta
 
@@ -20,13 +23,6 @@ def test_parse_skinlevel_falls_back_on_null_name():
     meta = parse_skinlevel({"data": {
         "uuid": "ABCDEFGH1234", "displayName": None, "displayIcon": "http://x/i.png"}})
     assert meta.name == "ABCDEFGH" and meta.icon == "http://x/i.png"
-
-
-def test_cache_path_is_language_scoped():
-    p_ko = _cache_path("ABC", "ko-KR")
-    p_en = _cache_path("ABC", "en-US")
-    assert p_ko != p_en
-    assert p_ko.endswith("skin_ko-KR_ABC.json")
 
 
 class _FakeResp:
@@ -86,7 +82,7 @@ def test_resolve_falls_back_and_skips_cache_on_error(tmp_path, monkeypatch):
 
 
 class _TierSession:
-    def get(self, url, params=None):
+    def get(self, url, params=None, headers=None):
         if "contenttiers" in url:
             data = [{"uuid": "T1", "highlightColor": "5a9fe233",
                      "devName": "Deluxe", "displayName": "디럭스 에디션", "displayIcon": "http://ic"}]
@@ -107,7 +103,7 @@ def test_build_tier_index_maps_level_to_tier():
 def test_build_tier_index_tolerates_bad_highlight_color():
     # highlightColor가 빈 문자열이어도 int("",16) 크래시 없이 0으로 폴백.
     class _S:
-        def get(self, url, params=None):
+        def get(self, url, params=None, headers=None):
             if "contenttiers" in url:
                 data = [{"uuid": "T1", "highlightColor": "", "devName": "Free",
                          "displayName": "무료", "displayIcon": ""}]
@@ -159,7 +155,7 @@ def test_resolve_falls_back_to_astra_and_caches(tmp_path, monkeypatch):
 
 
 def test_astra_request_follows_official_usage(tmp_path, monkeypatch):
-    # Astra 공식 요구: {AppName}/{Version} (+URL) 형식 User-Agent, 필요한 locale만 요청.
+    # Astra 요구: {AppName}/{Version} 형식 User-Agent, 필요한 locale만 요청.
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _DualSession({"data": {"uuid": "NEW2", "displayName": "n", "displayIcon": ""}})
     valapi.resolve(sess, "NEW2", lang="ko-KR")
@@ -168,7 +164,7 @@ def test_astra_request_follows_official_usage(tmp_path, monkeypatch):
     url, params, headers = astra_calls[0]
     assert url == "https://astra.teamfortuna.xyz/v1/weapons/skinlevels/NEW2"
     assert params == {"language": "ko-KR"}
-    assert re.match(r"^[A-Za-z0-9-]+/[\d.]+ \(\+https?://\S+\)$", headers["User-Agent"])
+    assert re.match(r"^[A-Za-z0-9-]+/[\d.]+$", headers["User-Agent"])
 
 
 def test_resolve_item_falls_back_to_astra(tmp_path, monkeypatch):
@@ -196,13 +192,14 @@ def test_astra_not_called_when_primary_succeeds(tmp_path, monkeypatch):
     assert not any("astra" in c[0] for c in sess.calls)
 
 
-def test_standard_maps_filters_and_caches():
+def test_standard_maps_filters_and_caches(tmp_path, monkeypatch):
     # tacticalDescription 없는 맵(난투/사격장)은 제외, 목록은 언어별 TTL 캐시.
-    valapi._MAPS_CACHE.clear()
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    valapi._TTL_MEMO.clear()
     calls = {"n": 0}
 
     class _S:
-        def get(self, url, params=None):
+        def get(self, url, params=None, headers=None):
             calls["n"] += 1
             return _FakeResp({"data": [
                 {"displayName": "어센트", "tacticalDescription": "A/B", "listViewIcon": "http://i/a"},
@@ -217,7 +214,7 @@ def test_standard_maps_filters_and_caches():
         valapi.standard_maps(s, lang="en-US")
         assert calls["n"] == 2  # 언어가 다르면 캐시 공유 안 함
     finally:
-        valapi._MAPS_CACHE.clear()  # 모듈 전역 캐시 오염 방지
+        valapi._TTL_MEMO.clear()  # 모듈 전역 캐시 격리
 
 
 def test_tier_info_rebuilds_on_miss(tmp_path, monkeypatch):
@@ -301,25 +298,98 @@ def test_card_arts(tmp_path, monkeypatch):
 
 def test_client_version_is_cached(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
-    valapi._VERSION_CACHE["v"] = None
-    valapi._VERSION_CACHE["t"] = 0.0
+    valapi._TTL_MEMO.clear()
     calls = {"n": 0}
 
-    class _R:
-        def json(self):
-            return {"data": {"riotClientVersion": "1.2.3"}}
-
     class _S:
-        def get(self, url, params=None):
+        def get(self, url, params=None, headers=None):
             calls["n"] += 1
-            return _R()
+            return _FakeResp({"data": {"riotClientVersion": "1.2.3"}})
 
     s = _S()
     assert valapi.client_version(s) == "1.2.3"
     assert valapi.client_version(s) == "1.2.3"
     assert calls["n"] == 1  # 두 번째 호출은 네트워크 요청 없음(캐시)
     # 프로세스 재시작(메모 초기화) 후에도 TTL 안이면 파일 캐시로 네트워크 요청 없음.
-    valapi._VERSION_CACHE["v"] = None
-    valapi._VERSION_CACHE["t"] = 0.0
+    valapi._TTL_MEMO.clear()
     assert valapi.client_version(s) == "1.2.3"
     assert calls["n"] == 1
+
+
+class _DownSession:
+    """valorant-api는 접속 실패, astra는 경로별 payload로 응답(없으면 역시 접속 실패)."""
+
+    def __init__(self, astra=None):
+        self._astra = astra or {}
+        self.calls = []
+
+    def get(self, url, params=None, headers=None):
+        self.calls.append(url)
+        for path, payload in self._astra.items():
+            if url == f"https://astra.teamfortuna.xyz/v1/{path}":
+                return _FakeResp({"data": payload})
+        raise httpx.ConnectError("down")
+
+
+def test_connect_error_falls_back_to_astra(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    valapi._TTL_MEMO.clear()
+    s = _DownSession({
+        "weapons/skinlevels/U1": {"uuid": "U1", "displayName": "리버 밴달", "displayIcon": "i"},
+        "version": {"riotClientVersion": "9.9"},
+        "maps": [{"displayName": "어센트", "tacticalDescription": "A/B", "listViewIcon": "i"}],
+        "seasons": [{"uuid": "x"}],
+    })
+    try:
+        assert valapi.resolve(s, "U1").name == "리버 밴달"
+        assert valapi.client_version(s) == "9.9"
+        assert valapi.standard_maps(s) == [{"name": "어센트", "icon": "i"}]
+        assert valapi.seasons(s) == [{"uuid": "x"}]
+    finally:
+        valapi._TTL_MEMO.clear()
+
+
+def test_all_sources_down_uses_expired_value(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    valapi._TTL_MEMO.clear()
+    (tmp_path / "client_version.json").write_text(json.dumps({"v": "1.0", "t": 1.0}))
+    try:
+        assert valapi.client_version(_DownSession()) == "1.0"
+        with pytest.raises(RuntimeError):
+            valapi.seasons(_DownSession())
+        assert valapi.resolve(_DownSession(), "ABCDEFGH1").name == "ABCDEFGH"
+    finally:
+        valapi._TTL_MEMO.clear()
+
+
+def test_broken_cache_files_are_refetched(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    for name in ("skin_ko-KR_U1", "meta_ko-KR_U1", "card_U1", "tier_index_v2"):
+        (tmp_path / f"{name}.json").write_text("{")
+    sess = _FakeSession({"data": {"uuid": "U1", "displayName": "이름", "displayIcon": "i"}})
+    assert valapi.resolve(sess, "U1").name == "이름"
+    assert valapi.resolve_bundle(sess, "U1") == ("이름", "i")
+    assert valapi.card_arts(sess, "U1") == {"icon": "i", "wide": ""}
+    monkeypatch.setattr(valapi, "_TIER_MEMO", None)
+    monkeypatch.setattr(valapi, "_TIER_BUILT_AT", 0.0)
+    assert valapi.tier_color(_TierSession(), "L1") == 0x5a9fe2
+
+
+def test_tier_color_survives_outage_and_retries(tmp_path, monkeypatch):
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(valapi, "_TIER_MEMO", None)
+    monkeypatch.setattr(valapi, "_TIER_BUILT_AT", 0.0)
+    clock = {"t": 1_000_000.0}
+    monkeypatch.setattr(valapi.time, "time", lambda: clock["t"])
+    assert valapi.tier_color(_DownSession(), "L1") is None
+    assert valapi.tier_color(_TierSession(), "L1") is None  # 재시도 간격 안
+    clock["t"] += valapi._TIER_RETRY + 1
+    assert valapi.tier_color(_TierSession(), "L1") == 0x5a9fe2
+
+
+def test_unwritable_cache_dir_keeps_result(tmp_path, monkeypatch):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    monkeypatch.setattr(valapi, "_CACHE_DIR", str(blocker))
+    sess = _FakeSession({"data": {"uuid": "U1", "displayName": "이름", "displayIcon": ""}})
+    assert valapi.resolve(sess, "U1").name == "이름"

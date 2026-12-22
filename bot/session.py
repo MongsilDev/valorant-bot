@@ -27,15 +27,16 @@ class StoreError(Exception):
     user_message: 사용자에게 그대로 보여줄 안내문. 비어 있으면 기술 오류.
     """
 
-    def __init__(self, msg: str = "", *, user_message: str = ""):
+    def __init__(self, msg: str = "", *, user_message: str = "", cookies: list | None = None):
         super().__init__(msg or user_message)
         self.user_message = user_message
+        self.cookies = cookies or []  # 재인증은 성공했을 때의 회전 쿠키(재저장용)
 
 
 @dataclass
 class StoreSkin:
     name: str
-    cost_vp: int
+    cost_vp: int | None  # None=응답에 가격 없음
     icon: str
     tier_color: int | None = None
 
@@ -89,12 +90,13 @@ class StoreResult:
     night_market: list = field(default_factory=list)   # NightSkin (야시장)
     bundles: list = field(default_factory=list)        # BundleInfo (동시 운영 번들 목록)
     accessory: list = field(default_factory=list)      # Accessory (장식)
-    vp: int = 0                                        # 지갑 VP
-    kc: int = 0                                        # 지갑 KC
+    vp: int | None = None                              # 지갑 VP. None=조회 실패
+    kc: int | None = None                              # 지갑 KC. None=조회 실패
     card_icon: str = ""                                # 장착 플레이어 카드 아이콘
     night_reset: int = 0                               # 야시장 만료(unix)
     accessory_reset: int = 0                           # 장식 만료(unix)
-    cookies: list = field(default_factory=list)        # 재인증으로 회전된 최신 인증 쿠키(재저장용)
+    failed: list = field(default_factory=list)         # 불러오지 못한 구역 이름
+    cookies: list = field(default_factory=list, repr=False)  # 재인증으로 회전된 최신 인증 쿠키(재저장용)
 
 
 @dataclass
@@ -103,7 +105,7 @@ class AccountInfo:
     puuid: str = ""      # identity 백필용
     shard: str = ""      # 서버(kr/ap/na/eu)
     card_icon: str = ""  # 장착 플레이어 카드 아이콘
-    cookies: list = field(default_factory=list)  # 재인증으로 회전된 최신 인증 쿠키(재저장용)
+    cookies: list = field(default_factory=list, repr=False)  # 재인증으로 회전된 최신 인증 쿠키(재저장용)
 
 
 def render_qr_png(url: str) -> bytes:
@@ -125,21 +127,28 @@ def _call(fn, *args):
             pass
 
 
-def _safe(label: str, fn, default):
+def _safe(label: str, fn, default, failed: list | None = None):
     try:
         return fn()
     except Exception as e:
         log.warning("%s 조회 실패(생략): %s", label, e)
+        if failed is not None:
+            failed.append(label)
         return default
 
 
-def _reset_ts(rem: int) -> int:
-    """남은초를 만료 unix로 변환. API가 HH:59:59 기준으로 반환하므로 분 올림해 정각으로."""
-    return ((int(time.time()) + rem + 59) // 60) * 60 if rem else 0
+def _reset_ts(asked_at: float, rem: int) -> int:
+    """남은초를 만료 unix로 변환. API가 HH:59:59 기준으로 반환하므로 분 올림해 정각으로.
+
+    asked_at: 상점 요청 직전 시각. 응답 뒤 시각은 지연만큼 밀려 1분 늦게 올림
+    """
+    return ((int(asked_at) + rem + 59) // 60) * 60 if rem else 0
 
 
 def _reauth(s, cookies):
     """쿠키 재인증 결과 TokenSet(access_token, id_token, 회전된 cookies). ValueError는 재로그인 필요(SessionExpired), 그 밖의 실패는 StoreError."""
+    if not cookies:  # 조회 직전 로그아웃 또는 쿠키 복호화 실패
+        raise SessionExpired("저장된 쿠키 없음")
     try:
         return riot_auth.reauth(s, cookies)
     except ValueError as e:
@@ -213,7 +222,7 @@ class _AuthCtx:
     shard: str
     ver: str
     riot_id: str = ""
-    cookies: list = field(default_factory=list)  # 이번 재인증으로 회전된 쿠키. 캐시 경로는 빈 리스트
+    cookies: list = field(default_factory=list, repr=False)  # 이번 재인증으로 회전된 쿠키. 캐시 경로는 빈 리스트
 
 
 class _ThreadSessions:
@@ -282,6 +291,8 @@ def _with_auth(cookies, body):
         try:
             return body(ctx)
         except Exception as e:
+            if getattr(e, "user_message", ""):
+                raise  # 조회는 끝났고 대상이 없다는 안내라 재인증해도 결과가 같다
             # 캐시 토큰의 만료/거절 여부는 전체 재인증 경로가 다시 판정한다.
             log.warning("캐시 토큰 경로 실패, 재인증으로 재시도: %s", e)
             _drop_auth(cookies)
@@ -291,7 +302,14 @@ def _with_auth(cookies, body):
     finally:
         s.close()
     _cache_auth(ctx, cookies)
-    return body(ctx)
+    # 회전된 쿠키는 조회 실패 때도 저장 필요(다음 재인증에 사용)
+    try:
+        return body(ctx)
+    except StoreError as e:
+        e.cookies = ctx.cookies
+        raise
+    except Exception as e:
+        raise StoreError(str(e), cookies=ctx.cookies) from e
 
 
 def _fetch_store_sync(cookies) -> StoreResult:
@@ -322,7 +340,7 @@ def _authenticate(s, cookies) -> _AuthCtx:
     except SessionExpired:
         raise
     except Exception as e:
-        raise StoreError(str(e)) from e
+        raise StoreError(str(e), cookies=reauthed.cookies) from e
 
     return _AuthCtx(tokens=TokenSet(access_token=access, entitlements_token=ent),
                     puuid=puuid, shard=shard, ver=ver,
@@ -365,7 +383,7 @@ def _night_section(ex, ts, raw):
     return [f.result() for f in futures], rem
 
 
-def _bundle_section(ex, ts, raw):
+def _bundle_section(ex, ts, raw, asked_at):
     jobs = []
     for b in store.parse_bundles(raw):
         f_name = ex.submit(ts.call, valapi.resolve_bundle, b.data_asset_id)
@@ -380,7 +398,7 @@ def _bundle_section(ex, ts, raw):
         out.append(BundleInfo(name=bname, disc=b.disc, base=b.base, pct=b.pct,
                               icon=bicon, items=[f.result() for f in f_items],
                               more=max(0, len(b.items) - _MAX_BUNDLE_ITEMS),
-                              reset_unix=_reset_ts(b.remaining)))
+                              reset_unix=_reset_ts(asked_at, b.remaining)))
     return out
 
 
@@ -400,6 +418,7 @@ def _fetch_store_body(ctx: _AuthCtx) -> StoreResult:
             f_profile = ex.submit(ts.call, _card_icon, t, puuid, shard, ver)
 
             # 핵심: 오늘의 상점(daily). 여기 실패는 표시할 게 없으므로 전체 실패.
+            asked_at = time.time()
             try:
                 raw = ts.call(store.fetch_storefront, t, puuid, shard, ver)
                 offers, remaining = store.parse_storefront(raw)
@@ -409,23 +428,24 @@ def _fetch_store_body(ctx: _AuthCtx) -> StoreResult:
                 raise StoreError(str(e)) from e
 
             # 선택 상점은 각각 독립 best-effort. 항목 해석은 위 풀에서 병렬 실행.
-            night, night_rem = _safe("야시장", lambda: _night_section(ex, ts, raw), ([], 0))
-            bundles = _safe("번들", lambda: _bundle_section(ex, ts, raw), [])
-            accessory, acc_rem = _safe("장식", lambda: _accessory_section(ex, ts, raw), ([], 0))
-
-            w = _safe("지갑", f_wallet.result, {"vp": 0, "kc": 0})
-            vp, kc = w["vp"], w["kc"]
+            failed = []
+            w = _safe("잔액", f_wallet.result, {"vp": None, "kc": None}, failed)
+            night, night_rem = _safe("야시장", lambda: _night_section(ex, ts, raw),
+                                     ([], 0), failed)
+            bundles = _safe("번들", lambda: _bundle_section(ex, ts, raw, asked_at), [], failed)
+            accessory, acc_rem = _safe("장식", lambda: _accessory_section(ex, ts, raw),
+                                       ([], 0), failed)
             card_icon = _safe("프로필", f_profile.result, "")
     finally:
         ts.close()
 
-    return StoreResult(skins=skins, reset_unix=_reset_ts(remaining), riot_id=ctx.riot_id,
+    return StoreResult(skins=skins, reset_unix=_reset_ts(asked_at, remaining), riot_id=ctx.riot_id,
                        puuid=puuid, shard=shard,
                        night_market=night, bundles=bundles, accessory=accessory,
-                       vp=vp, kc=kc, card_icon=card_icon,
-                       night_reset=_reset_ts(night_rem),
-                       accessory_reset=_reset_ts(acc_rem),
-                       cookies=ctx.cookies)
+                       vp=w["vp"], kc=w["kc"], card_icon=card_icon,
+                       night_reset=_reset_ts(asked_at, night_rem),
+                       accessory_reset=_reset_ts(asked_at, acc_rem),
+                       failed=failed, cookies=ctx.cookies)
 
 
 async def fetch_store(cookies) -> StoreResult:
@@ -433,10 +453,9 @@ async def fetch_store(cookies) -> StoreResult:
 
 
 def _fetch_account_sync(cookies) -> AccountInfo:
-    """계정 요약: Riot ID + 서버(필수) + 프로필 카드(best-effort).
+    """계정 요약: Riot ID(필수) + 서버, 프로필 카드(best-effort).
 
-    필수는 userinfo 하나뿐: 카드에만 필요한 entitlements/버전/로드아웃 실패로
-    이미 확보 가능한 Riot ID, 서버까지 누락하지 않는다.
+    필수는 userinfo 하나뿐. 서버와 카드 조회 실패 때도 Riot ID 표시
     """
     s = new_session()
     try:
@@ -448,11 +467,9 @@ def _fetch_account_sync(cookies) -> AccountInfo:
         except KeyError as e:
             # 200이어도 sub 누락 = 토큰 사실상 만료, 재로그인 유도(상점 플로우와 동일 판정).
             raise SessionExpired(f"인증 응답 필드 없음(만료 추정): {e}")
-        except SessionExpired:
-            raise
         except Exception as e:
-            raise StoreError(str(e)) from e
-        shard = riot_auth.fetch_shard(s, access, reauthed.id_token)
+            raise StoreError(str(e), cookies=reauthed.cookies) from e
+        shard = _safe("서버", lambda: riot_auth.fetch_shard(s, access, reauthed.id_token), "")
 
         def _card():
             ent = riot_auth.fetch_entitlements(s, access)
@@ -530,22 +547,24 @@ def _probe_mmr(ts, ctx, target, shard_hint):
             continue
         if profile.has_competitive(mmr):
             return mmr, sh
-        if fallback is None:
-            fallback = (mmr, sh)
         try:
             ts.call(profile.fetch_match_ids, ctx.tokens, target, sh, ctx.ver)
             return mmr, sh  # 매치 기록이 조회되는 shard = 소속 확정(경쟁전만 안 한 계정)
-        except Exception:
-            continue
+        except LookupError:
+            fallback = fallback or (mmr, sh)
+        except Exception as e:
+            log.warning("매치 기록 조회 실패(shard %s, 다음 shard 시도): %s", sh, e)
+            last_err = e
+    if last_err is not None:
+        # 실패한 shard가 소속일 수 있어 랭크 없음으로 단정 금지
+        raise StoreError(str(last_err)) from last_err
     if fallback:
         return fallback  # 모든 shard가 비었으면 첫 200 응답으로 랭크 없음 표시
-    if last_err is not None:
-        raise StoreError(str(last_err)) from last_err
     raise StoreError(user_message="전적을 찾지 못했습니다.\n발로란트를 플레이한 계정인지 확인해주세요.")
 
 
-def _collect_matches(ts, ctx, target, shard) -> list:
-    """최근 경쟁전 20판의 매치 요약(최신순). matchId별 영구 캐시로 신규 판만 받는다."""
+def _collect_matches(ts, ctx, target, shard, failed: list) -> list:
+    """최근 경쟁전 20경기의 매치 요약, 최신순. 직전 조회분은 캐시하고 신규 경기만 조회"""
     ids = ts.call(profile.fetch_match_ids, ctx.tokens, target, shard, ctx.ver,
                   "competitive")
     cache = profile.load_match_cache(target)
@@ -560,9 +579,11 @@ def _collect_matches(ts, ctx, target, shard) -> list:
                 got = f.result()
             except Exception as e:
                 log.warning("매치 조회 실패(생략) %s: %s", m, e)
+                failed.append("매치")
                 continue
             if got:
                 cache[m] = got
+        cache = {m: cache[m] for m in ids if m in cache}
         profile.save_match_cache(target, cache)
     return [cache[m] for m in ids if m in cache]
 
@@ -595,21 +616,22 @@ def _fetch_profile_body(ctx: _AuthCtx, puuid, shard, riot_name) -> ProfileResult
                 f_loadout = ex.submit(ts.call, _loadout_identity,
                                       ctx.tokens, target, target_shard, ctx.ver)
 
-            seasons_l = _safe("시즌 메타", f_meta.result, [])
-            comp_l = _safe("경쟁 시즌 메타", f_comp.result, [])
-            sets_l = _safe("티어셋 메타", f_sets.result, [])
+            # 시즌이나 티어셋 누락 시 랭크 없음으로 오표시되어 필수 처리
+            seasons_l, sets_l = f_meta.result(), f_sets.result()
+            failed = []  # 빈 목록일 때만 결과 캐시
+            comp_l = _safe("경쟁 시즌 메타", f_comp.result, [], failed)
 
             act = profile.current_act(seasons_l, time.time())
             info = profile.seasonal_of(mmr, act) or {}
-            peak_t, peak_sid = profile.peak_of(mmr, comp_l, sets_l)
-            cur_tiers = {t["tier"]: t
-                         for t in (sets_l[-1].get("tiers") if sets_l else [])}
+            # 시즌별 티어셋 누락 시 옛 시즌 티어가 다른 등급으로 환산되어 피크 생략
+            peak_t, peak_sid = profile.peak_of(mmr, comp_l, sets_l) if comp_l else (0, "")
+            cur_tiers = {t["tier"]: t for t in sets_l[-1].get("tiers") or []}
             tier = info.get("CompetitiveTier") or 0
             tv = cur_tiers.get(tier) or cur_tiers.get(0) or {}
             pv = cur_tiers.get(peak_t) or {}
 
             entries = _safe("매치", lambda: _collect_matches(ts, ctx, target,
-                                                            target_shard), [])
+                                                            target_shard, failed), [], failed)
             stats = profile.aggregate_stats(entries)
 
             # 카드, 타이틀, 레벨: 본인은 전용 API(실시간), 타인은 최근 매치에서
@@ -666,7 +688,8 @@ def _fetch_profile_body(ctx: _AuthCtx, puuid, shard, riot_name) -> ProfileResult
         stats=stats,
         results=[e["res"] for e in entries if e.get("res")][:_RESULT_DOTS],
         cookies=ctx.cookies)
-    _cache_profile(result)
+    if not failed:
+        _cache_profile(result)
     return result
 
 
@@ -677,14 +700,11 @@ async def fetch_profile(cookies, *, puuid: str = "", shard: str = "",
 
 
 def _fetch_maps_sync() -> list:
-    cached = valapi.cached_maps()
-    if cached is not None:
-        return cached
     s = new_session()
     try:
         return valapi.standard_maps(s)
     except Exception as e:
-        # 전송계층 예외(접속 불가 등)도 빈 리스트로: commands의 안내 문구 경로로 처리한다.
+        # 조회 실패도 빈 리스트로 반환해 commands의 안내 문구 경로 사용
         log.warning("맵 목록 조회 실패: %s", e)
         return []
     finally:
@@ -718,10 +738,13 @@ async def poll_login(session_obj, sdk_sid: str):
 def _riot_logout_sync(cookies) -> None:
     """Riot 서버측 세션 종료(best-effort). persist 세션은 자연 만료가 없어
     로컬 행 삭제만으로는 자격증명이 서버에 유효하게 남는다. 실패는 무해라 무시한다."""
+    _drop_auth(cookies)
     s = new_session()
     try:
         riot_auth.load_cookies(s, cookies)
-        s.get("https://auth.riotgames.com/logout")
+        r = s.get("https://auth.riotgames.com/logout")
+        if r.status_code >= 400:
+            log.warning("Riot 세션 종료 실패(무시): status=%s", r.status_code)
     except Exception as e:
         log.warning("Riot 세션 종료 실패(무시): %s", e)
     finally:

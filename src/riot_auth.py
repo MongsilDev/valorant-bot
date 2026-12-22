@@ -22,7 +22,7 @@ def _trace() -> str:
 def _token_from_uri(uri: str) -> str:
     m = re.search(r"access_token=([^&]+)", uri)
     if not m:
-        raise ValueError(f"access_token 없음: {uri[:120]}")
+        raise ValueError("access_token 없음")
     return m.group(1)
 
 
@@ -51,6 +51,12 @@ def dump_cookies(session) -> list:
             for c in session.cookies.jar if "riotgames.com" in (c.domain or "")]
 
 
+def _raise_unavailable(r, label: str) -> None:
+    """요청 제한, 차단, 서버 오류는 쿠키 만료와 구분해 RuntimeError로 올린다."""
+    if r.status_code in (403, 429) or r.status_code >= 500:
+        raise RuntimeError(f"{label} 서버 오류: status={r.status_code}")
+
+
 def reauth(session, cookies) -> TokenSet:
     # Riot은 응답마다 쿠키를 회전 재발급하므로 반환 TokenSet에 갱신본을 포함한다.
     load_cookies(session, cookies)
@@ -63,10 +69,9 @@ def reauth(session, cookies) -> TokenSet:
     }
     r = session.get("https://auth.riotgames.com/authorize", params=params, follow_redirects=False)
     loc = r.headers.get("location", "")
-    if r.status_code >= 500 or r.status_code == 429:
-        raise RuntimeError(f"reauth 서버 오류: status={r.status_code}")
+    _raise_unavailable(r, "reauth")
     if "access_token" not in loc:
-        raise ValueError(f"reauth 실패(쿠키 만료/무효?): status={r.status_code} loc={loc[:120]}")
+        raise ValueError(f"reauth 실패(쿠키 만료/무효?): status={r.status_code} loc={loc.split('?')[0][:80]}")
     return TokenSet(access_token=_token_from_uri(loc), id_token=_id_token_from_uri(loc),
                     cookies=dump_cookies(session))
 
@@ -74,6 +79,7 @@ def reauth(session, cookies) -> TokenSet:
 def fetch_entitlements(session, access_token: str) -> str:
     r = session.post("https://entitlements.auth.riotgames.com/api/token/v1",
                      headers={"Authorization": f"Bearer {access_token}"}, json={})
+    _raise_unavailable(r, "entitlements")
     return r.json()["entitlements_token"]
 
 
@@ -81,6 +87,7 @@ def fetch_userinfo(session, access_token: str) -> dict:
     # sub(puuid) + acct.game_name/tag_line(Riot ID) 한 번에.
     r = session.get("https://auth.riotgames.com/userinfo",
                     headers={"Authorization": f"Bearer {access_token}"})
+    _raise_unavailable(r, "userinfo")
     return r.json()
 
 
@@ -91,7 +98,6 @@ _REGION_TO_SHARD = {
 # PAS까지 실패했을 때의 최후 폴백. region 값으로 받은 jp1 같은 cluster 값도 이 표로 정규화
 _CLUSTER_TO_REGION = {"ap1": "ap", "jp1": "ap", "kr1": "kr", "na1": "na", "na2": "na",
                       "eu1": "eu", "eu2": "eu", "br1": "br", "latam1": "latam", "pbe1": "na"}
-SHARDS = ("na", "eu", "ap", "kr")
 
 
 def _decode_jwt_payload(token: str) -> dict:
@@ -130,7 +136,7 @@ def fetch_shard(session, access_token: str, id_token: str = "") -> str:
     일부 계정은 access_token의 dat에 region('r')이 없고 cluster('c')만 있다.
     그런 계정은 PAS로 실제 지역을 확정해야 엉뚱한 지역의 빈 상점을 조회하지 않는다.
     """
-    dat = _decode_jwt_payload(access_token).get("dat", {})
+    dat = _decode_jwt_payload(access_token).get("dat") or {}
     shard = to_shard(str(dat.get("r", "")))
     if not shard and id_token:
         try:
@@ -207,24 +213,26 @@ def exchange_login_token(login_token: str) -> TokenSet:
     """login_token으로 access_token + 인증 쿠키 전체 획득 (fresh 세션)."""
     from src.http import new_session
     s = new_session()
-    sdk_sid = str(_uuid.uuid4())
-    base = {"Accept": "application/json", "Content-Type": "application/json",
-            "User-Agent": _UA_RSO_AUTH2, "baggage": f"sdksid={sdk_sid}",
-            "traceparent": _trace()}
-    r1 = s.post("https://auth.riotgames.com/api/v1/login-token", headers=base,
-                json={"authentication_type": None, "code_verifier": "",
-                      "login_token": login_token, "persist_login": True})
-    if r1.status_code != 204:
-        raise RuntimeError(f"login-token 제출 실패: {r1.status_code} {r1.text[:120]}")
-    r2 = s.post("https://auth.riotgames.com/api/v1/authorization", headers=base,
-                json={"acr_values": "", "claims": "", "client_id": "riot-client",
-                      "code_challenge": "", "code_challenge_method": "",
-                      "nonce": str(_uuid.uuid4()), "redirect_uri": "http://localhost/redirect",
-                      "response_type": "token id_token",
-                      "scope": "openid link ban lol_region account"})
-    if r2.status_code != 200:
-        raise RuntimeError(f"authorization 실패: {r2.status_code} {r2.text[:120]}")
-    uri = r2.json()["response"]["parameters"]["uri"]
-    return TokenSet(access_token=_token_from_uri(uri), id_token=_id_token_from_uri(uri),
-                    cookies=dump_cookies(s))
-
+    try:
+        sdk_sid = str(_uuid.uuid4())
+        base = {"Accept": "application/json", "Content-Type": "application/json",
+                "User-Agent": _UA_RSO_AUTH2, "baggage": f"sdksid={sdk_sid}",
+                "traceparent": _trace()}
+        r1 = s.post("https://auth.riotgames.com/api/v1/login-token", headers=base,
+                    json={"authentication_type": None, "code_verifier": "",
+                          "login_token": login_token, "persist_login": True})
+        if r1.status_code != 204:
+            raise RuntimeError(f"login-token 제출 실패: {r1.status_code} {r1.text[:120]}")
+        r2 = s.post("https://auth.riotgames.com/api/v1/authorization", headers=base,
+                    json={"acr_values": "", "claims": "", "client_id": "riot-client",
+                          "code_challenge": "", "code_challenge_method": "",
+                          "nonce": str(_uuid.uuid4()), "redirect_uri": "http://localhost/redirect",
+                          "response_type": "token id_token",
+                          "scope": "openid link ban lol_region account"})
+        if r2.status_code != 200:
+            raise RuntimeError(f"authorization 실패: {r2.status_code} {r2.text[:120]}")
+        uri = r2.json()["response"]["parameters"]["uri"]
+        return TokenSet(access_token=_token_from_uri(uri), id_token=_id_token_from_uri(uri),
+                        cookies=dump_cookies(s))
+    finally:
+        s.close()

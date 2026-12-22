@@ -15,9 +15,9 @@ def parse_storefront(data: dict) -> tuple[list[Offer], int]:
     layout = data["SkinsPanelLayout"]
     ids = layout["SingleItemOffers"]
     cost_by_id = {}
-    for so in layout.get("SingleItemStoreOffers", []):
-        cost_by_id[so["OfferID"]] = so["Cost"].get(VP_UUID, 0)
-    offers = [Offer(skin_uuid=i, cost_vp=cost_by_id.get(i, 0)) for i in ids]
+    for so in layout.get("SingleItemStoreOffers") or []:
+        cost_by_id[so["OfferID"]] = (so.get("Cost") or {}).get(VP_UUID)
+    offers = [Offer(skin_uuid=i, cost_vp=cost_by_id.get(i)) for i in ids]
     remaining = layout["SingleItemOffersRemainingDurationInSeconds"]
     return offers, remaining
 
@@ -119,17 +119,11 @@ def fetch_loadout_identity(session, tokens: TokenSet, puuid: str, shard: str,
             "title": ident.get("PlayerTitleID") or ""}
 
 
-def fetch_player_card_id(session, tokens: TokenSet, puuid: str, shard: str,
-                         client_version: str) -> str:
-    """장착 플레이어 카드 UUID. 없으면 ""."""
-    return fetch_loadout_identity(session, tokens, puuid, shard, client_version)["card"]
-
-
 def fetch_wallet(session, tokens: TokenSet, puuid: str, shard: str, client_version: str) -> dict:
     r = session.get(f"https://pd.{shard}.a.pvp.net/store/v1/wallet/{puuid}",
                     headers=_pd_headers(tokens, client_version))
     r.raise_for_status()
-    bal = r.json().get("Balances", {})
+    bal = r.json()["Balances"]
     return {"vp": bal.get(VP_UUID, 0), "kc": bal.get(KC_UUID, 0)}
 
 

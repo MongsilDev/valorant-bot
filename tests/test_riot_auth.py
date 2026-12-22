@@ -124,3 +124,27 @@ def test_reauth_returns_rotated_cookies():
     assert t.access_token == "AT" and t.id_token == "IDT"
     # 옛 값이 아니라 회전된 값이 포함된다
     assert [c["value"] for c in t.cookies if c["name"] == "ssid"] == ["NEW"]
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_unavailable_is_not_reported_as_expired(status):
+    # ValueError와 KeyError는 재로그인 안내로 이어져 차단과 장애는 RuntimeError 필요
+    import httpx
+    from src import riot_auth
+    s = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(status, json={})))
+    with pytest.raises(RuntimeError):
+        riot_auth.reauth(s, [])
+    with pytest.raises(RuntimeError):
+        riot_auth.fetch_entitlements(s, "AT")
+    with pytest.raises(RuntimeError):
+        riot_auth.fetch_userinfo(s, "AT")
+
+
+def test_reauth_error_hides_query():
+    import httpx
+    from src import riot_auth
+    s = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(
+        303, headers={"location": "https://authenticate.riotgames.com/?login_hint=SECRET"})))
+    with pytest.raises(ValueError) as ei:
+        riot_auth.reauth(s, [])
+    assert "SECRET" not in str(ei.value) and "authenticate.riotgames.com" in str(ei.value)

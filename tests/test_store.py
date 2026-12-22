@@ -72,3 +72,10 @@ def test_parse_bundles_multiple():
 def test_parse_bundles_absent():
     assert parse_bundles({}) == []
     assert parse_bundles({"FeaturedBundle": {"Bundle": None, "Bundles": None}}) == []
+
+
+def test_missing_price_is_none_not_zero():
+    data = {"SkinsPanelLayout": {"SingleItemOffers": ["a", "b"],
+                                 "SingleItemStoreOffers": [{"OfferID": "b", "Cost": None}],
+                                 "SingleItemOffersRemainingDurationInSeconds": 1}}
+    assert [o.cost_vp for o in parse_storefront(data)[0]] == [None, None]

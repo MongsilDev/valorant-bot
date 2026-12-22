@@ -32,7 +32,7 @@ def wrap(mod, name):
 
 
 for m, names in ((riot_auth, ["reauth", "fetch_userinfo", "fetch_entitlements", "fetch_shard"]),
-                 (store, ["fetch_storefront", "fetch_wallet", "fetch_player_card_id"]),
+                 (store, ["fetch_storefront", "fetch_wallet", "fetch_loadout_identity"]),
                  (valapi, ["client_version", "resolve", "resolve_item", "resolve_bundle", "tier_color"])):
     for n in names:
         wrap(m, n)

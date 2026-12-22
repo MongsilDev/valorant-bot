@@ -6,7 +6,6 @@
 import datetime
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 
 from src import valapi
@@ -40,7 +39,7 @@ class ProfileResult:
     act_label: str = ""                             # 현재 액트 표시명
     stats: dict = field(default_factory=dict)       # 최근 경쟁전 집계 {kd,hs,adr,acs,games}
     results: list = field(default_factory=list)     # 최근 승패 "w"/"l"/"d", 최신 먼저
-    cookies: list = field(default_factory=list)     # 회전 쿠키(재저장용)
+    cookies: list = field(default_factory=list, repr=False)  # 회전 쿠키(재저장용)
 
 
 def _ts(iso: str) -> float:
@@ -253,24 +252,17 @@ def latest_identity(entries: list):
 
 # ---- 매치 캐시 (matchId별 플레이어 요약; 매치는 불변이라 영구) ----
 
-def _match_cache_path(puuid: str) -> str:
+def _match_cache_name(puuid: str) -> str:
     # v2: 요원 집계용 옛 스키마(k/rounds 없음)와 파일을 분리해 오염을 막는다.
-    return os.path.join(valapi._CACHE_DIR, f"matches_v2_{puuid}.json")
+    return f"matches_v2_{puuid}.json"
 
 
 def load_match_cache(puuid: str) -> dict:
-    try:
-        return json.load(open(_match_cache_path(puuid)))
-    except Exception:
-        return {}
+    return valapi._read_json(_match_cache_name(puuid)) or {}
 
 
 def save_match_cache(puuid: str, entries: dict) -> None:
-    os.makedirs(valapi._CACHE_DIR, exist_ok=True)
-    try:
-        valapi._atomic_write_json(_match_cache_path(puuid), entries)
-    except Exception as e:
-        log.warning("매치 캐시 저장 실패(무시): %s", e)
+    valapi._save_json(_match_cache_name(puuid), entries)
 
 
 def resolve_alias(session, access_token, name, tag) -> str:
@@ -278,7 +270,10 @@ def resolve_alias(session, access_token, name, tag) -> str:
     r = session.get("https://api.account.riotgames.com/aliases/v1/aliases",
                     params={"gameName": name, "tagLine": tag},
                     headers={"Authorization": f"Bearer {access_token}"})
-    if r.status_code != 200:
+    if r.status_code in (400, 404):
         return ""
+    if r.status_code != 200:
+        # 인증 거절, 요청 제한, 서버 오류는 없는 계정과 구분. URL의 닉네임은 예외 메시지에서 제외
+        raise RuntimeError(f"alias 조회 실패: {r.status_code}")
     data = r.json()
     return (data[0].get("puuid") or "") if isinstance(data, list) and data else ""
