@@ -122,11 +122,11 @@ def client_version(session) -> str:
         _fetch(session, "version", need="riotClientVersion") or {}).get("riotClientVersion"))
 
 
-def standard_maps(session, lang: str = DEFAULT_LANG) -> list:
+def standard_maps(session) -> list:
     """스탠다드(폭탄 설치) 맵 목록 [{name, icon}]. 난투/사격장 등은 tacticalDescription 부재로 제외."""
-    return _ttl_value(f"maps_{lang}", lambda: [
+    return _ttl_value(f"maps_{DEFAULT_LANG}", lambda: [
         {"name": m["displayName"], "icon": m.get("listViewIcon") or m.get("splash") or ""}
-        for m in _fetch(session, "maps", {"language": lang}, list) or []
+        for m in _fetch(session, "maps", {"language": DEFAULT_LANG}, list) or []
         if m.get("tacticalDescription") and m.get("displayName")])
 
 
@@ -146,12 +146,12 @@ def competitive_seasons(session) -> list:
     return _ttl_value("comp_seasons", lambda: _fetch(session, "seasons/competitive", kind=list))
 
 
-def resolve(session, uuid: str, lang: str = DEFAULT_LANG) -> SkinMeta:
-    cname = f"skin_{lang}_{uuid}.json"
+def resolve(session, uuid: str) -> SkinMeta:
+    cname = f"skin_{DEFAULT_LANG}_{uuid}.json"
     cached = _read_json(cname)
     if cached and isinstance(cached.get("data"), dict) and cached["data"].get("uuid"):
         return parse_skinlevel(cached)
-    d = _fetch(session, f"weapons/skinlevels/{uuid}", {"language": lang}, need="displayName")
+    d = _fetch(session, f"weapons/skinlevels/{uuid}", {"language": DEFAULT_LANG}, need="displayName")
     # 실패 응답을 캐시하면 영구 오염이라 폴백만 반환한다.
     if d is None:
         log.warning("스킨 해석 실패(캐시 안 함): %s", uuid)
@@ -175,20 +175,20 @@ _ITEM_ENDPOINTS = {
 }
 
 
-def _va_meta(session, path: str, uuid: str, lang: str):
+def _va_meta(session, path: str, uuid: str):
     """이름과 아이콘 URL, 없으면 None. displayName 누락도 None 이름이 캐시되지 않게 미스 처리"""
-    d = _fetch(session, f"{path}/{uuid}", {"language": lang}, need="displayName")
+    d = _fetch(session, f"{path}/{uuid}", {"language": DEFAULT_LANG}, need="displayName")
     if d is None:
         return None
     return d["displayName"], d.get("displayIcon") or d.get("largeArt") or d.get("smallArt") or ""
 
 
-def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
+def _cached_meta(uuid: str, resolver, fallback):
     """이름, 아이콘은 uuid당 불변이라 파일 캐시 (매 /상점 API 호출 방지).
 
     resolver가 None이면 캐시하지 않는다: 일시 실패(404, 429)의 폴백값이 영구 캐시되는 오염 방지.
     """
-    cname = f"meta_{lang}_{uuid}.json"
+    cname = f"meta_{DEFAULT_LANG}_{uuid}.json"
     cached = _read_json(cname)
     if cached and "name" in cached:
         return cached["name"], cached.get("icon") or ""
@@ -199,7 +199,7 @@ def _cached_meta(session, uuid: str, lang: str, resolver, fallback):
     return m
 
 
-def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
+def resolve_item(session, type_id: str, item_id: str):
     """장식/번들 아이템의 (이름, 아이콘). 실패 시 (UUID앞8, ""), 캐시 안 함."""
     def _resolve():
         ep = _ITEM_ENDPOINTS.get(type_id)
@@ -207,17 +207,17 @@ def resolve_item(session, type_id: str, item_id: str, lang: str = DEFAULT_LANG):
             return None
         paths = [ep, ep + "/levels"] if ep == "buddies" else [ep]  # 부적은 level 엔드포인트일 수 있음
         for path in paths:
-            m = _va_meta(session, path, item_id, lang)
+            m = _va_meta(session, path, item_id)
             if m:
                 return m
         return None
-    return _cached_meta(session, item_id, lang, _resolve, (item_id[:8], ""))
+    return _cached_meta(item_id, _resolve, (item_id[:8], ""))
 
 
-def resolve_bundle(session, data_asset_id: str, lang: str = DEFAULT_LANG):
+def resolve_bundle(session, data_asset_id: str):
     """번들의 (이름, 아이콘). 실패 시 ("번들", ""), 캐시 안 함."""
-    return _cached_meta(session, data_asset_id, lang,
-                        lambda: _va_meta(session, "bundles", data_asset_id, lang),
+    return _cached_meta(data_asset_id,
+                        lambda: _va_meta(session, "bundles", data_asset_id),
                         ("번들", ""))
 
 
@@ -237,7 +237,7 @@ def title_text(session, uuid: str) -> str:
         d = _fetch(session, f"playertitles/{uuid}", {"language": DEFAULT_LANG}, need="titleText")
         return (d["titleText"], "") if d else None
     # 캐시 파일명이 스킨 meta와 겹치지 않게 uuid 자리에 접두사를 붙인다.
-    return _cached_meta(session, f"title_{uuid}", DEFAULT_LANG, _resolve, ("", ""))[0]
+    return _cached_meta(f"title_{uuid}", _resolve, ("", ""))[0]
 
 
 def card_arts(session, uuid: str) -> dict:

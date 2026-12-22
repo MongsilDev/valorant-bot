@@ -46,9 +46,9 @@ def _discount_line(cur: str, disc: int, base: int, pct: int) -> str:
     return f"{cur} {disc:,} ~~{base:,}~~ (-{pct}%)"
 
 
-def build_text_view(markdown: str, accent: int | None = None) -> ui.LayoutView:
+def build_text_view(markdown: str) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
-    view.add_item(ui.Container(ui.TextDisplay(markdown), accent_colour=accent))
+    view.add_item(ui.Container(ui.TextDisplay(markdown)))
     return view
 
 

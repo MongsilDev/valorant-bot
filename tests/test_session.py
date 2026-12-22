@@ -55,7 +55,7 @@ def test_fetch_store_maps_offers_to_result(monkeypatch):
         client_version = staticmethod(lambda s: "1.0")
 
         @staticmethod
-        def resolve(s, uuid, lang="ko-KR"):
+        def resolve(s, uuid):
             from src.models import SkinMeta
             return SkinMeta(uuid=uuid, name=f"스킨-{uuid}", icon=f"ic-{uuid}")
 
@@ -416,7 +416,7 @@ def _core_stubs(monkeypatch):
         client_version = staticmethod(lambda s: "1.0")
 
         @staticmethod
-        def resolve(s, uuid, lang="ko-KR"):
+        def resolve(s, uuid):
             from src.models import SkinMeta
             return SkinMeta(uuid=uuid, name=f"스킨-{uuid}", icon="")
         tier_color = staticmethod(lambda s, uuid: None)

@@ -150,15 +150,14 @@ def fetch_shard(session, access_token: str, id_token: str = "") -> str:
 # ---- QR (Riot Mobile) 로그인 ----
 # 출처: Riot Client의 login-with-QR 플로우 (riot-auth-manager 리버싱).
 
-def create_qr_login(session, country_code: str = "ko-KR") -> dict:
+def create_qr_login(session) -> dict:
     """QR 로그인 세션 생성. 이후 poll은 반드시 같은 session(쿠키 공유)으로."""
     sdk_sid = str(_uuid.uuid4())
-    language = country_code.replace("-", "_")
     base = {
         "Accept": "application/json",
         "baggage": f"sdksid={sdk_sid}",
         "traceparent": _trace(),
-        "country-code": country_code,
+        "country-code": "ko-KR",
     }
     # warmup: auth 컨텍스트 확립
     session.get("https://auth.riotgames.com/.well-known/openid-configuration",
@@ -166,7 +165,7 @@ def create_qr_login(session, country_code: str = "ko-KR") -> dict:
     r = session.post(
         "https://authenticate.riotgames.com/api/v1/login",
         headers={**base, "User-Agent": _UA_AUTHENTICATOR, "Content-Type": "application/json"},
-        json={"client_id": "riot-client", "language": language, "platform": "windows",
+        json={"client_id": "riot-client", "language": "ko_KR", "platform": "windows",
               "remember": True, "type": "auth", "qrcode": {}},  # remember 없으면 세션이 24시간에 만료된다
     )
     d = r.json()
@@ -176,14 +175,13 @@ def create_qr_login(session, country_code: str = "ko-KR") -> dict:
     qr_url = (f"https://qrlogin.riotgames.com/riotmobile?cluster={cluster}"
               f"&suuid={suuid}&timestamp={ts}"
               f"&utm_source=riotclient&utm_medium=client&utm_campaign=qrlogin-riotmobile")
-    return {"suuid": suuid, "cluster": cluster, "timestamp": ts,
-            "qr_url": qr_url, "sdk_sid": sdk_sid, "country_code": country_code}
+    return {"qr_url": qr_url, "sdk_sid": sdk_sid}
 
 
-def poll_once(session, sdk_sid: str, country_code: str = "ko-KR") -> str | None:
+def poll_once(session, sdk_sid: str) -> str | None:
     """단발 폴링: 승인 시 login_token, 대기중 None. 세션 만료/무효는 RuntimeError."""
     headers = {"Accept": "application/json", "User-Agent": _UA_AUTHENTICATOR,
-               "Content-Type": "application/json", "country-code": country_code,
+               "Content-Type": "application/json", "country-code": "ko-KR",
                "baggage": f"sdksid={sdk_sid}", "traceparent": _trace()}
     r = session.get("https://authenticate.riotgames.com/api/v1/login", headers=headers)
     if r.status_code == 200:

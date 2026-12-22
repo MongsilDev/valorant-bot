@@ -4,7 +4,6 @@
 시즌별 티어셋 매핑으로 최신 세트 번호로 환산한다.
 """
 import datetime
-import json
 import logging
 from dataclasses import dataclass, field
 

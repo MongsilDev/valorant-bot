@@ -65,7 +65,7 @@ def test_resolve_passes_language_and_caches(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     payload = {"data": {"uuid": "U1", "displayName": "리버 밴달", "displayIcon": "http://x/i.png"}}
     sess = _FakeSession(payload)
-    meta = valapi.resolve(sess, "U1", lang="ko-KR")
+    meta = valapi.resolve(sess, "U1")
     assert meta.name == "리버 밴달"
     assert sess.last_params == {"language": "ko-KR"}
     assert (tmp_path / "skin_ko-KR_U1.json").exists()
@@ -75,7 +75,7 @@ def test_resolve_falls_back_and_skips_cache_on_error(tmp_path, monkeypatch):
     # 비200(404 등)이면 폴백 SkinMeta 반환 + 에러응답을 캐시에 쓰지 않음(오염 방지).
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _FakeSession({"status": 404, "error": "not found"}, status=404)
-    meta = valapi.resolve(sess, "BADUUID12", lang="ko-KR")
+    meta = valapi.resolve(sess, "BADUUID12")
     assert meta.name == "BADUUID1"  # uuid[:8] 폴백
     assert meta.icon == ""
     assert not (tmp_path / "skin_ko-KR_BADUUID12.json").exists()  # 캐시 안 함
@@ -127,7 +127,7 @@ def test_resolve_item_falls_back_when_no_display_name(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _FakeSession({"data": {"displayName": None, "displayIcon": "http://x/i.png"}})
     name, icon = valapi.resolve_item(
-        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "ABCDEFGH1", lang="ko-KR")
+        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "ABCDEFGH1")
     assert name == "ABCDEFGH" and icon == ""
     # 폴백은 영구 캐시하지 않음: 다음 조회에서 재시도 가능해야 함(캐시 오염 방지).
     assert not (tmp_path / "meta_ko-KR_ABCDEFGH1.json").exists()
@@ -138,7 +138,7 @@ def test_resolve_item_does_not_cache_transient_404(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _FakeSession({"status": 404}, status=404)
     name, icon = valapi.resolve_item(
-        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "NEWITEM12", lang="ko-KR")
+        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "NEWITEM12")
     assert name == "NEWITEM1" and icon == ""
     assert not (tmp_path / "meta_ko-KR_NEWITEM12.json").exists()
 
@@ -148,7 +148,7 @@ def test_resolve_falls_back_to_astra_and_caches(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _DualSession({"data": {
         "uuid": "NEW1", "displayName": "네오 프런티어 올가미", "displayIcon": "http://x/i.png"}})
-    meta = valapi.resolve(sess, "NEW1", lang="ko-KR")
+    meta = valapi.resolve(sess, "NEW1")
     assert meta.name == "네오 프런티어 올가미"
     assert meta.icon == "http://x/i.png"
     assert (tmp_path / "skin_ko-KR_NEW1.json").exists()  # 성공 응답은 소스 무관 캐시
@@ -158,7 +158,7 @@ def test_astra_request_follows_official_usage(tmp_path, monkeypatch):
     # Astra 요구: {AppName}/{Version} 형식 User-Agent, 필요한 locale만 요청.
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _DualSession({"data": {"uuid": "NEW2", "displayName": "n", "displayIcon": ""}})
-    valapi.resolve(sess, "NEW2", lang="ko-KR")
+    valapi.resolve(sess, "NEW2")
     astra_calls = [c for c in sess.calls if "astra.teamfortuna.xyz" in c[0]]
     assert len(astra_calls) == 1
     url, params, headers = astra_calls[0]
@@ -171,7 +171,7 @@ def test_resolve_item_falls_back_to_astra(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _DualSession({"data": {"displayName": "프런티어, V26 카드", "displayIcon": "http://x/c.png"}})
     name, icon = valapi.resolve_item(
-        sess, "3f296c07-64c3-494c-923b-fe692a4fa1bd", "NEWCARD1", lang="ko-KR")
+        sess, "3f296c07-64c3-494c-923b-fe692a4fa1bd", "NEWCARD1")
     assert name == "프런티어, V26 카드" and icon == "http://x/c.png"
     assert (tmp_path / "meta_ko-KR_NEWCARD1.json").exists()
 
@@ -179,7 +179,7 @@ def test_resolve_item_falls_back_to_astra(tmp_path, monkeypatch):
 def test_resolve_bundle_falls_back_to_astra(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _DualSession({"data": {"displayName": "역습: 네오 프런티어", "displayIcon": "http://x/b.png"}})
-    name, icon = valapi.resolve_bundle(sess, "NEWBUNDLE1", lang="ko-KR")
+    name, icon = valapi.resolve_bundle(sess, "NEWBUNDLE1")
     assert name == "역습: 네오 프런티어" and icon == "http://x/b.png"
 
 
@@ -187,13 +187,13 @@ def test_astra_not_called_when_primary_succeeds(tmp_path, monkeypatch):
     # Astra 사용 수칙: 1차 소스로 해석되면 Astra에 요청을 보내지 않는다.
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     sess = _FakeSession({"data": {"uuid": "U9", "displayName": "리버 밴달", "displayIcon": ""}})
-    valapi.resolve(sess, "U9", lang="ko-KR")
-    valapi.resolve_item(sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "U10", lang="ko-KR")
+    valapi.resolve(sess, "U9")
+    valapi.resolve_item(sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "U10")
     assert not any("astra" in c[0] for c in sess.calls)
 
 
 def test_standard_maps_filters_and_caches(tmp_path, monkeypatch):
-    # tacticalDescription 없는 맵(난투/사격장)은 제외, 목록은 언어별 TTL 캐시.
+    # tacticalDescription 없는 맵(난투/사격장)은 제외, 목록은 TTL 캐시.
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     valapi._TTL_MEMO.clear()
     calls = {"n": 0}
@@ -211,8 +211,6 @@ def test_standard_maps_filters_and_caches(tmp_path, monkeypatch):
         maps = valapi.standard_maps(s)
         assert maps == [{"name": "어센트", "icon": "http://i/a"}]
         assert valapi.standard_maps(s) == maps and calls["n"] == 1  # 두 번째는 캐시
-        valapi.standard_maps(s, lang="en-US")
-        assert calls["n"] == 2  # 언어가 다르면 캐시 공유 안 함
     finally:
         valapi._TTL_MEMO.clear()  # 모듈 전역 캐시 격리
 

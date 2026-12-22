@@ -348,13 +348,13 @@ def _authenticate(s, cookies) -> _AuthCtx:
 
 
 def _daily_skin(s, o) -> StoreSkin:
-    m = valapi.resolve(s, o.skin_uuid, lang="ko-KR")
+    m = valapi.resolve(s, o.skin_uuid)
     return StoreSkin(name=m.name, cost_vp=o.cost_vp, icon=m.icon,
                      tier_color=valapi.tier_color(s, o.skin_uuid))
 
 
 def _night_skin(s, x) -> NightSkin:
-    m = valapi.resolve(s, x.skin_uuid, lang="ko-KR")
+    m = valapi.resolve(s, x.skin_uuid)
     return NightSkin(name=m.name, disc=x.disc, base=x.base, pct=x.pct, icon=m.icon,
                      tier_color=valapi.tier_color(s, x.skin_uuid))
 
