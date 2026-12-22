@@ -33,6 +33,24 @@ async def _replace_with_notice(interaction: discord.Interaction, text: str) -> N
     await interaction.followup.send(view=views.build_text_view(text), ephemeral=True)
 
 
+async def _fetch_or_notice(interaction: discord.Interaction, db, label: str, fail_text: str,
+                           fetch, **kwargs) -> tuple:
+    """본인 쿠키로 조회한 결과와 쿠키 암호문 반환. 실패하면 안내를 보내고 결과는 None"""
+    uid = interaction.user.id
+    cookies, ref = await db.load_cookies(uid)
+    try:
+        return await fetch(cookies, **kwargs), ref
+    except session.SessionExpired:
+        await _replace_with_notice(
+            interaction, "세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요.")
+    except session.StoreError as e:
+        _log_store_error(label, e)
+        await db.refresh_cookies(uid, e.cookies, ref)
+        await _replace_with_notice(
+            interaction, e.user_message or f"{fail_text}\n잠시 후 다시 시도해주세요.")
+    return None, ref
+
+
 def setup_commands(tree: app_commands.CommandTree, db):
 
     @tree.error
@@ -55,19 +73,9 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 view=views.build_text_view("먼저 `/계정`에서 로그인해주세요."), ephemeral=True)
             return
         await interaction.response.defer()
-        cookies, ref = await db.load_cookies(uid)
-        try:
-            result = await session.fetch_store(cookies)
-        except session.SessionExpired:
-            await _replace_with_notice(
-                interaction, "세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요.")
-            return
-        except session.StoreError as e:
-            _log_store_error("상점 조회", e)
-            await db.refresh_cookies(uid, e.cookies, ref)
-            await _replace_with_notice(
-                interaction,
-                e.user_message or "상점을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요.")
+        result, ref = await _fetch_or_notice(
+            interaction, db, "상점 조회", "상점을 불러오지 못했습니다.", session.fetch_store)
+        if result is None:
             return
         await db.save_identity(uid, result.puuid, result.riot_id, result.shard, ref)
         await db.refresh_cookies(uid, result.cookies, ref)
@@ -114,19 +122,10 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 return
             kwargs = {"riot_name": 닉네임.strip()}
         await interaction.response.defer()
-        cookies, ref = await db.load_cookies(uid)
-        try:
-            result = await session.fetch_profile(cookies, **kwargs)
-        except session.SessionExpired:
-            await _replace_with_notice(
-                interaction, "세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요.")
-            return
-        except session.StoreError as e:
-            _log_store_error("랭크 조회", e)
-            await db.refresh_cookies(uid, e.cookies, ref)
-            await _replace_with_notice(
-                interaction,
-                e.user_message or "프로필을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요.")
+        result, ref = await _fetch_or_notice(
+            interaction, db, "랭크 조회", "프로필을 불러오지 못했습니다.",
+            session.fetch_profile, **kwargs)
+        if result is None:
             return
         if not kwargs:  # 본인 조회는 identity 백필
             await db.save_identity(uid, result.puuid, result.riot_id, result.shard, ref)
