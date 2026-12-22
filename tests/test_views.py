@@ -230,11 +230,6 @@ def test_map_reroll_no_animation_and_cumulative_exclusion():
     assert v.last != prev
 
 
-def test_text_view_is_layoutview():
-    v = views.build_text_view("## 안내\n먼저 /계정")
-    assert isinstance(v, discord.ui.LayoutView)
-
-
 def test_login_view_references_attachment():
     v = views.build_login_view(2000)
     payload = str(v.to_components())

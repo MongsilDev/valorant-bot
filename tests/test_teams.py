@@ -1,6 +1,8 @@
 import itertools
 import random
 
+import pytest
+
 from bot import teams
 
 
@@ -21,18 +23,12 @@ def test_balance_splits_into_two_teams_of_five():
     assert set(a) | set(b) == {i for i in range(10)} and not (set(a) & set(b))
 
 
-def test_balance_achieves_zero_diff_when_possible():
-    # 좌우 대칭 가중치라 완전 균형(차이 0) 분할이 존재.
-    weights = [9, 9, 1, 1, 5, 5, 3, 3, 7, 7]
-    players = list(enumerate(weights))
-    a, b = teams.balance(players, rng=random.Random(0))
-    wmap = dict(players)
-    assert sum(wmap[i] for i in a) == sum(wmap[i] for i in b)
-
-
-def test_balance_is_minimal_over_all_splits():
+@pytest.mark.parametrize("weights", [
+    [9, 9, 1, 1, 5, 5, 3, 3, 7, 7],  # 차이 0인 분할이 있음
+    [9, 8, 7, 6, 5, 5, 4, 3, 2, 1],
+])
+def test_balance_is_minimal_over_all_splits(weights):
     # 반환 분할의 티어합 차가 전수 조사 최소값과 같아야 한다.
-    weights = [9, 8, 7, 6, 5, 5, 4, 3, 2, 1]
     players = list(enumerate(weights))
     a, b = teams.balance(players, rng=random.Random(1))
     wmap = dict(players)
@@ -42,15 +38,6 @@ def test_balance_is_minimal_over_all_splits():
         abs(sum(wmap[i] for i in c) - sum(wmap[i] for i in set(ids) - set(c)))
         for c in itertools.combinations(ids, 5))
     assert diff == best
-
-
-def test_balance_reroll_excludes_previous_split():
-    # 전원 동일 가중치라 최소차 후보가 많음. 직전 조합은 재배정에서 제외.
-    players = [(i, 5) for i in range(10)]
-    a, _ = teams.balance(players, rng=random.Random(2))
-    prev = frozenset(a)
-    a2, _ = teams.balance(players, exclude=prev, rng=random.Random(2))
-    assert frozenset(a2) != prev
 
 
 def test_balance_reroll_never_repeats_even_when_unique_minimum():

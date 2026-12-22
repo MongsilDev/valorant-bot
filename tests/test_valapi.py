@@ -120,25 +120,17 @@ def test_atomic_write_json_roundtrip_and_replace(tmp_path):
     assert json.load(open(p)) == {"a": 2}
 
 
-def test_resolve_item_falls_back_when_no_display_name(tmp_path, monkeypatch):
-    # displayName이 None인 200 응답은 이름 미스로 취급해 item_id[:8] 폴백(None 이름 캐시 방지).
+@pytest.mark.parametrize("payload, status", [
+    ({"data": {"displayName": None, "displayIcon": "http://x/i.png"}}, 200),
+    ({"status": 404}, 404),
+])
+def test_resolve_item_does_not_cache_fallback(tmp_path, monkeypatch, payload, status):
+    # 아직 수록되지 않은 신규 아이템의 폴백 이름이 저장되면 계속 그 이름으로 나온다.
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
-    sess = _FakeSession({"data": {"displayName": None, "displayIcon": "http://x/i.png"}})
     name, icon = valapi.resolve_item(
-        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "ABCDEFGH1")
+        _FakeSession(payload, status=status), "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "ABCDEFGH1")
     assert name == "ABCDEFGH" and icon == ""
-    # 폴백은 영구 캐시하지 않음: 다음 조회에서 재시도 가능해야 함(캐시 오염 방지).
     assert not (tmp_path / "meta_ko-KR_ABCDEFGH1.json").exists()
-
-
-def test_resolve_item_does_not_cache_transient_404(tmp_path, monkeypatch):
-    # 신규 아이템이 아직 valorant-api에 없을 때(404) 폴백을 반환하되 캐시 안 함.
-    monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
-    sess = _FakeSession({"status": 404}, status=404)
-    name, icon = valapi.resolve_item(
-        sess, "e7c63390-eda7-46e0-bb7a-a6abdacd2433", "NEWITEM12")
-    assert name == "NEWITEM1" and icon == ""
-    assert not (tmp_path / "meta_ko-KR_NEWITEM12.json").exists()
 
 
 def test_resolve_falls_back_to_astra_and_caches(tmp_path, monkeypatch):

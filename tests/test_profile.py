@@ -127,13 +127,11 @@ class _Sess:
         return self.get(url, **kw)
 
 
-def test_fetch_mmr_wrong_shard_raises_lookup():
-    s = _Sess({"mmr/v1/players": _Resp({}, 404)})
-    try:
-        profile.fetch_mmr(s, TOKENS, "p", "na", "v")
-        assert False, "LookupError 기대"
-    except LookupError:
-        pass
+@pytest.mark.parametrize("route, fetch", [
+    ("mmr/v1/players", profile.fetch_mmr), ("match-history", profile.fetch_match_ids)])
+def test_wrong_shard_raises_lookup(route, fetch):
+    with pytest.raises(LookupError):
+        fetch(_Sess({route: _Resp({}, 404)}), TOKENS, "p", "na", "v")
 
 
 def test_fetch_mmr_ok_and_headers():
@@ -164,15 +162,6 @@ def test_has_competitive():
     assert profile.has_competitive(_mmr({"act": {"CompetitiveTier": 3}})) is True
     assert profile.has_competitive(_mmr({})) is False
     assert profile.has_competitive({}) is False
-
-
-def test_fetch_match_ids_wrong_shard_raises_lookup():
-    s = _Sess({"match-history": _Resp({}, 404)})
-    try:
-        profile.fetch_match_ids(s, TOKENS, "p", "na", "v")
-        assert False, "LookupError 기대"
-    except LookupError:
-        pass
 
 
 def test_fetch_match_ids_filters_queue():
