@@ -94,10 +94,8 @@ class _TierSession:
 
 def test_build_tier_index_maps_level_to_tier():
     idx = valapi.build_tier_index(_TierSession())
-    assert idx["L1"]["c"] == 0x5a9fe2
-    assert idx["L1"]["n"] == "디럭스"       # " 에디션" 접미사 제거
-    assert idx["L2"]["i"] == "http://ic"
-    assert "L3" not in idx  # 알 수 없는 티어는 제외
+    # 알 수 없는 티어(L3)는 제외
+    assert idx == {"L1": 0x5a9fe2, "L2": 0x5a9fe2}
 
 
 def test_build_tier_index_tolerates_bad_highlight_color():
@@ -111,7 +109,7 @@ def test_build_tier_index_tolerates_bad_highlight_color():
                 data = [{"contentTierUuid": "T1", "levels": [{"uuid": "L1"}]}]
             return _FakeResp({"data": data})
     idx = valapi.build_tier_index(_S())
-    assert idx["L1"]["c"] == 0
+    assert idx["L1"] == 0
 
 
 def test_atomic_write_json_roundtrip_and_replace(tmp_path):
@@ -215,22 +213,22 @@ def test_standard_maps_filters_and_caches(tmp_path, monkeypatch):
         valapi._TTL_MEMO.clear()  # 모듈 전역 캐시 격리
 
 
-def test_tier_info_rebuilds_on_miss(tmp_path, monkeypatch):
+def test_tier_color_rebuilds_on_miss(tmp_path, monkeypatch):
     # 인덱스에 없는 uuid(신규 패치 스킨)는 쿨다운 지났으면 재빌드 후 재조회.
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
     calls = {"n": 0}
 
     def _build(s):
         calls["n"] += 1
-        return {"L1": {"c": 1, "n": "a", "i": ""}, "L2": {"c": 2, "n": "b", "i": ""}}
+        return {"L1": 1, "L2": 2}
 
     monkeypatch.setattr(valapi, "build_tier_index", _build)
-    valapi._TIER_MEMO = {"L1": {"c": 1, "n": "a", "i": ""}}
+    valapi._TIER_MEMO = {"L1": 1}
     valapi._TIER_BUILT_AT = 0.0  # 쿨다운 경과 상태
     try:
-        assert valapi.tier_info(None, "L2") == {"c": 2, "n": "b", "i": ""}  # 미스 시 재빌드로 발견
+        assert valapi.tier_color(None, "L2") == 2  # 미스 시 재빌드로 발견
         assert calls["n"] == 1
-        assert valapi.tier_info(None, "L3") is None  # 쿨다운 내 재미스는 재빌드 안 함
+        assert valapi.tier_color(None, "L3") is None
         assert calls["n"] == 1
     finally:
         valapi._TIER_MEMO = None
@@ -362,7 +360,7 @@ def test_all_sources_down_uses_expired_value(tmp_path, monkeypatch):
 
 def test_broken_cache_files_are_refetched(tmp_path, monkeypatch):
     monkeypatch.setattr(valapi, "_CACHE_DIR", str(tmp_path))
-    for name in ("skin_ko-KR_U1", "meta_ko-KR_U1", "card_U1", "tier_index_v2"):
+    for name in ("skin_ko-KR_U1", "meta_ko-KR_U1", "card_U1", "tier_index_v3"):
         (tmp_path / f"{name}.json").write_text("{")
     sess = _FakeSession({"data": {"uuid": "U1", "displayName": "이름", "displayIcon": "i"}})
     assert valapi.resolve(sess, "U1").name == "이름"

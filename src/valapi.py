@@ -256,38 +256,30 @@ def card_arts(session, uuid: str) -> dict:
     return m
 
 
-# ---- 컨텐츠 티어 (스킨 레벨 UUID별 대표색/이름/아이콘) ----
+# ---- 스킨 레벨 UUID별 등급 대표색 ----
 # skinlevels 단건엔 티어가 없어, skins의 levels[]+contentTierUuid로 매핑을 만든다.
 
 def build_tier_index(session) -> dict:
-    # 레벨 UUID: {"c": 대표색 int, "n": 티어명(ko), "i": 티어 아이콘 URL}
+    # 레벨 UUID: 대표색 int
     tiers = _fetch(session, "contenttiers", {"language": DEFAULT_LANG}, list)
     skins = _fetch(session, "weapons/skins", kind=list)
     if tiers is None or skins is None:
         raise RuntimeError("컨텐츠 티어 목록 조회 실패")
-    meta = {}
-    for t in tiers:
-        name = (t.get("displayName") or t.get("devName") or "").replace(" 에디션", "")
-        # highlightColor는 "5a9fe233"(RGBA hex) 형태라 앞 6자리(RGB). 빈값/비hex여도 크래시 금지.
-        hc = (t.get("highlightColor") or "")[:6]
-        try:
-            color = int(hc, 16)
-        except ValueError:
-            color = 0
-        meta[t["uuid"]] = {"c": color, "n": name, "i": t.get("displayIcon") or ""}
+    # highlightColor는 "5a9fe233"(RGBA hex) 형태
+    colors = {t["uuid"]: _hex_color(t.get("highlightColor")) or 0 for t in tiers}
     index = {}
     for s in skins:
         ct = s.get("contentTierUuid")
-        if ct not in meta:
+        if ct not in colors:
             continue
         for lv in s.get("levels", []):
-            index[lv["uuid"]] = meta[ct]
+            index[lv["uuid"]] = colors[ct]
     return index
 
 
 _TIER_MEMO = None
 _TIER_BUILT_AT = 0.0  # 미스 재빌드 쿨다운 기준 시각
-_TIER_PATH = "tier_index_v2.json"
+_TIER_PATH = "tier_index_v3.json"
 _TIER_RETRY = 600     # 재빌드에 실패했을 때 다시 시도하기까지의 간격
 
 
@@ -328,17 +320,12 @@ def _tier_rebuild(session) -> dict:
         return memo
 
 
-def tier_info(session, level_uuid: str):
-    """스킨 레벨 UUID의 {"c","n","i"} 또는 None.
+def tier_color(session, level_uuid: str):
+    """스킨 레벨 UUID의 대표색 또는 None.
 
     인덱스에 없는 uuid는 신규 패치 스킨일 수 있어 재빌드 후 한 번 더 조회한다.
     """
-    info = _tier_index().get(level_uuid)
-    if info is None:
-        info = _tier_rebuild(session).get(level_uuid)
-    return info
-
-
-def tier_color(session, level_uuid: str):
-    info = tier_info(session, level_uuid)
-    return info["c"] if info else None
+    color = _tier_index().get(level_uuid)
+    if color is None:
+        color = _tier_rebuild(session).get(level_uuid)
+    return color
