@@ -403,9 +403,9 @@ class MapRouletteView(_RouletteView):
 def build_login_view(deadline_unix: int) -> ui.LayoutView:
     view = ui.LayoutView(timeout=None)
     view.add_item(ui.Container(
-        ui.TextDisplay("## 로그인\nRiot Mobile 앱으로 아래 QR을 스캔한 뒤 승인해주세요."),
+        ui.TextDisplay("Riot Mobile 앱으로 QR을 스캔한 뒤 승인해주세요."),
         ui.MediaGallery(discord.MediaGalleryItem(media="attachment://qr.png")),
-        ui.TextDisplay(f"<t:{deadline_unix}:R>에 만료됩니다."),
+        ui.TextDisplay(f"-# <t:{deadline_unix}:R> 만료"),
         accent_colour=VALORANT_RED,
     ))
     return view
@@ -550,24 +550,23 @@ class TeamPickView(ExpiringLayout):
         self._starting = False  # 배정 시작 처리 중. 연속 클릭 무시용
         opts = [discord.SelectOption(label=m.display_name[:100], value=str(m.id))
                 for m in members]
-        self.sel = ui.Select(placeholder="제외할 유저 선택",
-                             min_values=0, max_values=len(opts), options=opts)
+        # 정확히 이만큼만 고를 수 있어 남는 인원은 항상 10명
+        excess = len(members) - teams.ROSTER
+        self.sel = ui.Select(placeholder="유저 선택",
+                             min_values=excess, max_values=excess, options=opts)
         self.sel.callback = self._on_select
-        start = ui.Button(label="배정 시작", style=discord.ButtonStyle.primary)
-        start.callback = self._on_start
-        self.body = ui.TextDisplay(self._body_text())
+        self.start = ui.Button(label="배정 시작", style=discord.ButtonStyle.primary, disabled=True)
+        self.start.callback = self._on_start
         self.add_item(ui.Container(
-            self.body, ui.ActionRow(self.sel), ui.ActionRow(start),
+            ui.TextDisplay(f"## 제외할 유저 {excess}명\n음성채널 {len(members)}명"),
+            ui.ActionRow(self.sel), ui.ActionRow(self.start),
             accent_colour=VALORANT_RED))
-
-    def _body_text(self) -> str:
-        remain = len(self.members) - len(self.excluded)
-        return (f"## 인원 정리\n음성채널 {len(self.members)}명, 제외 {len(self.excluded)}명,"
-                f" 대상 {remain} / {teams.ROSTER}명")
 
     async def _on_select(self, interaction: discord.Interaction):
         self.excluded = {int(v) for v in self.sel.values}
-        self.body.content = self._body_text()
+        for option in self.sel.options:
+            option.default = option.value in self.sel.values
+        self.start.disabled = False
         await interaction.response.edit_message(view=self)
 
     async def _on_start(self, interaction: discord.Interaction):
@@ -575,12 +574,6 @@ class TeamPickView(ExpiringLayout):
             await interaction.response.defer()
             return
         pool = [m for mid, m in self.members.items() if mid not in self.excluded]
-        if len(pool) != teams.ROSTER:
-            await interaction.response.send_message(
-                view=build_text_view(
-                    f"대상을 {teams.ROSTER}명으로 맞춰주세요.\n지금 {len(pool)}명입니다."),
-                ephemeral=True)
-            return
         players, meta, missing = resolve_roster(pool)
         if missing:
             await interaction.response.send_message(
@@ -591,7 +584,7 @@ class TeamPickView(ExpiringLayout):
         try:
             message = await interaction.channel.send(embed=team_spin_embed())
             await interaction.response.edit_message(
-                view=build_text_view("팀 배정을 시작했습니다."))
+                view=build_text_view("팀을 배정하고 있습니다."))
         except Exception:
             self._starting = False
             raise

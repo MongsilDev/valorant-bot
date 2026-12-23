@@ -359,26 +359,18 @@ class _Resp:
         return bool(self.edited or self.sent)
 
 
-def test_team_pick_view_has_body_and_updates_count():
+def test_team_pick_enables_start_after_exact_selection():
     import asyncio
     v = views.TeamPickView([_M(i) for i in range(12)])
     assert isinstance(v, discord.ui.LayoutView)
-    assert "음성채널 12명" in str(v.to_components())
+    assert "제외할 유저 2명\\n음성채널 12명" in str(v.to_components())
+    assert v.sel.min_values == v.sel.max_values == 2 and v.start.disabled
     v.sel._values = ["0", "1"]
     v.sel._selected_values = ["0", "1"]
     it = type("I", (), {"response": _Resp()})()
     asyncio.run(v._on_select(it))
-    assert "제외 2명, 대상 10 / 10명" in v.body.content
+    assert not v.start.disabled and [o.value for o in v.sel.options if o.default] == ["0", "1"]
     assert it.response.edited[0]["view"] is v
-
-
-def test_team_pick_start_rejects_wrong_count_with_text_view():
-    import asyncio
-    v = views.TeamPickView([_M(i) for i in range(12)])
-    it = type("I", (), {"response": _Resp()})()
-    asyncio.run(v._on_start(it))
-    sent = it.response.sent[0]
-    assert isinstance(sent["view"], discord.ui.LayoutView) and sent["ephemeral"]
 
 
 def test_expiring_layout_disables_items_on_timeout():

@@ -14,6 +14,9 @@ log = logging.getLogger("valorant-bot.commands")
 _EXPECTED_CAUSES = (httpx.HTTPError, RuntimeError, ValueError, OSError)
 
 
+_SESSION_EXPIRED = "로그인 세션이 만료되었습니다."
+
+
 def _log_store_error(label: str, e: Exception) -> None:
     if getattr(e, "user_message", ""):
         return  # 사용자 안내로 끝나는 결과라 기록 생략
@@ -24,13 +27,13 @@ def _log_store_error(label: str, e: Exception) -> None:
         log.exception("%s 중 예외: %s", label, e)
 
 
-async def _replace_with_notice(interaction: discord.Interaction, text: str) -> None:
-    """공개 대기 응답 삭제 후 본인에게만 안내"""
+async def _replace_with_notice(interaction: discord.Interaction, view: discord.ui.LayoutView):
+    """공개 대기 응답 삭제 후 본인에게만 안내. 보낸 메시지 반환"""
     try:
         await interaction.delete_original_response()
     except discord.NotFound:
         pass
-    await interaction.followup.send(view=views.build_text_view(text), ephemeral=True)
+    return await interaction.followup.send(view=view, ephemeral=True)
 
 
 async def _fetch_or_notice(interaction: discord.Interaction, db, label: str, fail_text: str,
@@ -41,13 +44,13 @@ async def _fetch_or_notice(interaction: discord.Interaction, db, label: str, fai
     try:
         return await fetch(cookies, **kwargs), ref
     except session.SessionExpired:
-        await _replace_with_notice(
-            interaction, "세션이 만료됐습니다.\n`/계정`에서 다시 로그인해주세요.")
+        view = _login_view(db, _SESSION_EXPIRED)
+        view.anchor = await _replace_with_notice(interaction, view)
     except session.StoreError as e:
         _log_store_error(label, e)
         await db.refresh_cookies(uid, e.cookies, ref)
-        await _replace_with_notice(
-            interaction, e.user_message or f"{fail_text}\n잠시 후 다시 시도해주세요.")
+        await _replace_with_notice(interaction, views.build_text_view(
+            e.user_message or f"{fail_text}\n잠시 후 다시 시도해주세요."))
     return None, ref
 
 
@@ -69,8 +72,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
     async def shop(interaction: discord.Interaction):
         uid = interaction.user.id
         if not await db.exists(uid):
-            await interaction.response.send_message(
-                view=views.build_text_view("먼저 `/계정`에서 로그인해주세요."), ephemeral=True)
+            await _send_login(interaction, db)
             return
         await interaction.response.defer()
         result, ref = await _fetch_or_notice(
@@ -94,8 +96,7 @@ def setup_commands(tree: app_commands.CommandTree, db):
                 ephemeral=True)
             return
         if not await db.exists(uid):
-            await interaction.response.send_message(
-                view=views.build_text_view("먼저 `/계정`에서 로그인해주세요."), ephemeral=True)
+            await _send_login(interaction, db)
             return
         kwargs = {}
         if 대상 and 대상.id != uid:
@@ -140,8 +141,8 @@ def setup_commands(tree: app_commands.CommandTree, db):
         await interaction.response.defer()
         maps = await session.fetch_maps()
         if not maps:
-            await interaction.followup.send(
-                view=views.build_text_view("맵 목록을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요."))
+            await _replace_with_notice(interaction, views.build_text_view(
+                "맵 목록을 불러오지 못했습니다.\n잠시 후 다시 시도해주세요."))
             return
         view = views.MapRouletteView(maps)
         view.message = await interaction.followup.send(embed=views.map_spin_embed())
@@ -188,12 +189,16 @@ def setup_commands(tree: app_commands.CommandTree, db):
         await views.launch_draft(message, players, meta)
 
 
+async def _send_login(interaction: discord.Interaction, db) -> None:
+    view = _login_view(db, "연동된 Riot 계정이 없습니다.\n-# Riot 비공식 봇")
+    await interaction.response.send_message(view=view, ephemeral=True)
+    view.anchor = interaction
+
+
 async def _send_account(interaction: discord.Interaction, db):
     uid = interaction.user.id
     if not await db.exists(uid):
-        view = _account_logged_out_view(db)
-        await interaction.response.send_message(view=view, ephemeral=True)
-        view.anchor = interaction
+        await _send_login(interaction, db)
         return
     # 연동 계정 요약(Riot ID, 서버, 프로필)은 재인증이 필요해 defer 후 조회.
     await interaction.response.defer(ephemeral=True)
@@ -201,7 +206,7 @@ async def _send_account(interaction: discord.Interaction, db):
     try:
         info = await session.fetch_account(cookies)
     except session.SessionExpired:
-        view = _account_logged_out_view(db, expired=True)
+        view = _login_view(db, _SESSION_EXPIRED)
         view.anchor = await interaction.followup.send(view=view, ephemeral=True)
         return
     except session.StoreError as e:
@@ -222,7 +227,7 @@ def _account_view(body, btn: discord.ui.Button) -> views.ExpiringLayout:
     return view
 
 
-def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView:
+def _login_view(db, text: str) -> views.ExpiringLayout:
     btn = discord.ui.Button(label="로그인", style=discord.ButtonStyle.primary)
 
     async def on_login(interaction: discord.Interaction):
@@ -230,11 +235,7 @@ def _account_logged_out_view(db, expired: bool = False) -> discord.ui.LayoutView
         await _do_login(interaction, db)
 
     btn.callback = on_login
-    status = ("상태: **세션 만료**\n다시 로그인해주세요." if expired
-              else "상태: **미연동**")
-    view = _account_view(discord.ui.TextDisplay(
-        f"## 계정\n{status}\n\n"
-        "비공식 도구입니다.\n본인 계정에만 본인 책임으로 사용해주세요."), btn)
+    view = _account_view(discord.ui.TextDisplay(text), btn)
     return view
 
 
@@ -247,25 +248,29 @@ def _account_logged_in_view(db, updated: str, info) -> discord.ui.LayoutView:
         await db.delete(interaction.user.id)
         try:
             await interaction.response.edit_message(
-                view=views.build_text_view("로그아웃했습니다.\n`/계정`으로 다시 로그인할 수 있습니다."))
+                view=views.build_text_view("로그아웃했습니다."))
         finally:
             if cookies:
                 # Riot 왕복이 3초 인터랙션 응답 한도를 넘길 수 있어 응답 전송 뒤 호출
                 await session.riot_logout(cookies)
 
     btn.callback = on_logout
-    who = info.riot_id or "연동됨"
-    lines = ["## 계정", f"**{who}**"]
-    if info.shard:
-        lines.append(f"서버 {info.shard.upper()}")
+    who = info.riot_id or "연동된 계정"
+    details = [info.shard.upper()] if info.shard else []
     if updated:
-        lines.append(f"연동일 {updated}")
-    body = discord.ui.TextDisplay("\n".join(lines))
+        details.append(f"{updated} 연동")
+    body = discord.ui.TextDisplay(f"## {who}" + (f"\n-# {', '.join(details)}" if details else ""))
     if info.card_icon:
         # 프로필 카드는 정사각이라 Section Thumbnail 크롭 무해.
         body = discord.ui.Section(body, accessory=discord.ui.Thumbnail(media=info.card_icon))
     view = _account_view(body, btn)
     return view
+
+
+async def _edit_login(interaction: discord.Interaction, db, text: str) -> None:
+    view = _login_view(db, text)
+    await interaction.edit_original_response(view=view, attachments=[])
+    view.anchor = interaction
 
 
 async def _do_login(interaction: discord.Interaction, db):
@@ -294,9 +299,7 @@ async def _do_login(interaction: discord.Interaction, db):
 
         if not token:
             log.info("QR 로그인 만료: user=%s", interaction.user.id)
-            await interaction.edit_original_response(
-                view=views.build_text_view("QR 승인 시간이 지났습니다.\n`/계정`에서 다시 시도해주세요."),
-                attachments=[])
+            await _edit_login(interaction, db, "QR 승인 시간이 지났습니다.")
             return
 
         cookies, ident = await session.exchange(token)
@@ -306,15 +309,12 @@ async def _do_login(interaction: discord.Interaction, db):
                                    ident["riot_id"], ident["shard"])
         log.info("QR 로그인 완료: user=%s", interaction.user.id)
         await interaction.edit_original_response(
-            view=views.build_text_view("로그인했습니다.\n이제 `/상점`과 `/랭크`를 사용할 수 있습니다."),
+            view=views.build_text_view("로그인했습니다."),
             attachments=[])
     except Exception:
         log.exception("QR 로그인 실패: user=%s", interaction.user.id)
         try:
-            await interaction.edit_original_response(
-                view=views.build_text_view(
-                    "로그인하지 못했습니다.\n잠시 후 `/계정`에서 다시 시도해주세요."),
-                attachments=[])
+            await _edit_login(interaction, db, "로그인하지 못했습니다.\n잠시 후 다시 시도해주세요.")
         except Exception:
             pass
     finally:

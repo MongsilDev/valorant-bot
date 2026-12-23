@@ -205,7 +205,7 @@ def _rank_cmd(db):
 def test_rank_requires_link():
     it = _RankInteraction(uid=99)  # 미연동
     asyncio.run(_rank_cmd(_RankDB())(it))
-    assert "먼저 `/계정`" in it.response.sent[0][0]
+    assert "'label': '로그인'" in it.response.sent[0][0]
     assert it.response.sent[0][1] is True  # ephemeral
 
 
@@ -308,6 +308,7 @@ def test_rank_expired_session(monkeypatch):
     asyncio.run(_rank_cmd(_RankDB())(it))
     assert it.deleted  # 공개 defer 흔적 제거
     assert it.followup.sent[0]["ephemeral"] is True
+    assert "'label': '로그인'" in str(it.followup.sent[0]["view"].to_components())
 
 
 class _LoginInteraction:
